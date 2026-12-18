@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var hotKey: HotKey?
     private var quickNoteHotKey: HotKey?
     private lazy var quickNote = QuickNotePanelController(store: store)
+    private lazy var miniIcon = MiniIconController(store: store,
+                                                   onOpen: { [weak self] in self?.showWindow() },
+                                                   menu: { [weak self] in self?.miniIconMenu() ?? NSMenu() })
     private var cancellables = Set<AnyCancellable>()
     /// True while the window is wider than the user made it, to fit the sidebar.
     private var widenedForSidebar = false
@@ -37,6 +40,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         state.$alwaysOnTop
             .sink { [weak self] onTop in self?.window.level = onTop ? .floating : .normal }
+            .store(in: &cancellables)
+
+        state.$miniMode
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] mini in self?.setMiniMode(mini) }
             .store(in: &cancellables)
 
         state.$showSidebar
@@ -116,8 +125,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func showWindow() {
+        // Anything that brings the window back (the icon, ⌃⌥T, the Dock, a menu) ends mini mode.
+        if state.miniMode { state.miniMode = false }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: Mini mode
+
+    @objc func enterMiniMode() { state.miniMode = true }
+
+    private func setMiniMode(_ mini: Bool) {
+        if mini {
+            let screen = window.screen
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.15
+                window.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                guard let self, self.state.miniMode else { return }
+                self.window.orderOut(nil)
+                self.window.alphaValue = 1
+            })
+            miniIcon.show(on: screen)
+        } else {
+            miniIcon.hide()
+            window.alphaValue = 1
+            showWindow()
+        }
+    }
+
+    private func miniIconMenu() -> NSMenu {
+        let menu = NSMenu()
+        for (title, action) in [("Open Doris", #selector(showWindow)),
+                                ("Quick Note", #selector(toggleQuickNote))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit Doris", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
+        return menu
     }
 
     @objc func toggleWindow() {
@@ -152,6 +199,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let quick = NSMenuItem(title: "Quick Note  (\(Self.quickNoteHotKeyDescription))", action: #selector(toggleQuickNote), keyEquivalent: "")
         quick.target = self
         menu.addItem(quick)
+        if !state.miniMode {
+            let mini = NSMenuItem(title: "Shrink to Corner Icon", action: #selector(enterMiniMode), keyEquivalent: "")
+            mini.target = self
+            menu.addItem(mini)
+        }
         menu.addItem(.separator())
 
         addToggle(to: menu, title: "Always on Top", on: state.alwaysOnTop, action: #selector(toggleAlwaysOnTop))
@@ -338,6 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         viewMenu.addItem(item("Focus on Note", #selector(toggleFocusMode), "f", [.command, .shift]))
         viewMenu.addItem(item("Bin", #selector(showBin), "b", [.command, .shift]))
         viewMenu.addItem(item("Toggle Always on Top", #selector(toggleAlwaysOnTop), "t", [.command, .shift]))
+        viewMenu.addItem(item("Shrink to Corner Icon", #selector(enterMiniMode), "m", [.command, .shift]))
 
         let windowMenu = submenu(in: mainMenu, title: "Window")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")

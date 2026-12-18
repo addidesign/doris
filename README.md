@@ -17,6 +17,7 @@ Needs macOS 13 or later and the Xcode Command Line Tools (`xcode-select --instal
 - The window shows on every Space and next to full-screen apps.
 - Closing the window (⌘W) only hides it. The app keeps running in the menu bar (checklist icon).
 - **⌃⌥T** shows or hides the window from any app.
+- The large button at the top right of the window (or ⇧⌘M) **shrinks Doris to a small icon** in the top-right corner of the screen. The icon floats above other windows and shows how many to-dos are open. Click it (or press ⌃⌥T) to bring the window back where it was; right-click it for Quick Note or Quit. Always on Top keeps whatever setting it had.
 - **⌃⌥N** opens a **Quick Note** from any app: a small floating panel for jotting something down without bringing up the main window. The first line becomes the title. **⌘Return** saves it to the Inbox; **Esc** or clicking elsewhere hides it and keeps the draft for next time. It's also in the menu bar icon's menu and under File (⌥⌘N).
 - Use the menu bar icon to turn on **Launch at Login** (install to /Applications first) or hide the Dock icon.
 
@@ -82,6 +83,7 @@ A command also works mid-line after a space, e.g. `Call the bank /todo`. Notes a
 | ⌃⌘S | Collapse / expand the sidebar |
 | ⌘1 / ⌘2 / ⌘3 | Show to-dos and notes / only to-dos / only notes |
 | ⇧⌘T | Turn Always on Top on or off |
+| ⇧⌘M | Shrink to the corner icon |
 | ⌘W | Hide the window |
 
 ## Data

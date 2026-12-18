@@ -96,6 +96,19 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .help(state.alwaysOnTop ? "Floating above other windows (click to turn off)" : "Keep this window above other windows")
+
+            // Larger than the other header buttons, so it's easy to hit.
+            Button {
+                state.miniMode = true
+            } label: {
+                Image(systemName: "arrow.up.right.square.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Shrink to a small icon in the top-right corner of the screen (⇧⌘M). Click the icon to come back.")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)

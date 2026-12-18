@@ -971,6 +971,8 @@ final class AppState: ObservableObject {
     @Published var pendingDelete: DeleteRequest?
     /// The open note fills the window, with the sidebar and list hidden.
     @Published var focusMode = false
+    /// Mini mode: the window is put away and Doris is a small icon in the screen's top-right corner.
+    @Published var miniMode = false
     /// A to-do whose text field should take the cursor (just added in the list).
     @Published var editingTodoID: UUID?
     /// A to-do to scroll to and briefly highlight (clicked in the sidebar).

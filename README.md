@@ -17,6 +17,7 @@ Needs macOS 13 or later and the Xcode Command Line Tools (`xcode-select --instal
 - The window shows on every Space and next to full-screen apps.
 - Closing the window (⌘W) only hides it. The app keeps running in the menu bar (checklist icon).
 - **⌃⌥T** shows or hides the window from any app.
+- **⌃⌥N** opens a **Quick Note** from any app: a small floating panel for jotting something down without bringing up the main window. The first line becomes the title. **⌘Return** saves it to the Inbox; **Esc** or clicking elsewhere hides it and keeps the draft for next time. It's also in the menu bar icon's menu and under File (⌥⌘N).
 - Use the menu bar icon to turn on **Launch at Login** (install to /Applications first) or hide the Dock icon.
 
 ## Folders and labels
@@ -27,7 +28,7 @@ There are no separate to-do and note sections: any folder can hold both. The sid
 - Drag the grip (the pill with three dots) on the sidebar's edge to resize it. Double-click it for the standard width; drag it very narrow to collapse the sidebar. When a note is open beside the list, the list's edge has the same grip. Doris remembers both widths and which folders you've opened or closed.
 
 - Folders (and the Inbox) open in the sidebar to show their subfolders, then their open to-dos and notes. Click a note to open it, or a to-do to jump to it in the list; click a to-do's circle to tick it off.
-- Right-click a folder or the Inbox for **New To-Do** and **New Note** (plus subfolder, rename, move and delete for folders).
+- Right-click almost anywhere in the sidebar or the list for **New To-Do**, **New Note** and **New Folder**, plus **New Subfolder** when you click on a folder or something in one. On a folder, the Inbox or a label, the new item goes there. On a to-do or note, it goes in the same folder with the same labels, and a new to-do lands right below the one you clicked. On a section heading, it goes in that section. On empty space, it goes into whatever the list is showing. Folders' menus also have rename, move and delete.
 - Add to-dos right in the list: click **+ Add to-do** at the end of a section, or press **Return** on a to-do to start a new one below it. Return on an empty to-do stops; a to-do left empty disappears.
 - Drag to-dos to reorder them (grab the ≡ handle that appears on hover), or right-click → **Move Up** / **Move Down**.
 - In the box at the top, press **Return** to add a to-do, or **⌘Return** to make a note with that title. The pencil button (or ⇧⌘N) starts an empty note.
@@ -71,6 +72,7 @@ A command also works mid-line after a space, e.g. `Call the bank /todo`. Notes a
 | Keys | Action |
 |---|---|
 | ⌃⌥T | Show or hide the window (works in any app) |
+| ⌃⌥N | Quick Note (works in any app; ⌥⌘N inside Doris) |
 | ⌘N | New to-do |
 | ⇧⌘N | New note |
 | ⌘↩ | In the add box: add as a note instead of a to-do |

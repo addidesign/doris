@@ -52,6 +52,7 @@ struct LibrarySidebar: View {
     var body: some View {
         List(selection: selection) {
             row("All", symbol: "tray.full", filter: .all)
+                .contextMenu { NewItemMenuItems(folderID: nil, filter: .all) }
             folderOrInbox(nil)
 
             Section {
@@ -80,6 +81,8 @@ struct LibrarySidebar: View {
                 ForEach(labelsExpanded ? store.sortedTags : []) { tag in
                     row(tag.name, symbol: "tag.fill", color: tag.color.color, filter: .tag(tag.id))
                         .contextMenu {
+                            NewItemMenuItems(folderID: nil, tagIDs: [tag.id], filter: .tag(tag.id))
+                            Divider()
                             Button("Edit Label…") { state.editRequest = .editTag(tag.id) }
                             Divider()
                             Button("Delete Label…", role: .destructive) { deletingTag = tag }
@@ -102,6 +105,8 @@ struct LibrarySidebar: View {
             }
         }
         .listStyle(.sidebar)
+        // Right-click on empty space in the sidebar: new items go where the list is pointing.
+        .contextMenu { NewItemHereMenuItems() }
         .alert("Delete folder “\(deletingFolder?.name ?? "")”?",
                isPresented: isPresent($deletingFolder), presenting: deletingFolder) { folder in
             Button("Delete", role: .destructive) { deleteFolder(folder) }
@@ -196,14 +201,7 @@ struct LibrarySidebar: View {
     /// Right-click menu for a folder, or the Inbox when nil.
     @ViewBuilder
     private func folderMenu(_ folder: Folder?) -> some View {
-        Button("New To-Do") {
-            state.collapsedFolders.remove(folder?.id ?? AppState.inboxKey)
-            store.startTodo(inFolder: folder?.id, state: state)
-        }
-        Button("New Note") {
-            state.collapsedFolders.remove(folder?.id ?? AppState.inboxKey)
-            store.startNote(inFolder: folder?.id, state: state)
-        }
+        NewItemMenuItems(folderID: folder?.id, filter: Filter.forFolder(folder?.id))
         if let folder {
             Divider()
             folderOnlyMenu(folder)
@@ -212,10 +210,6 @@ struct LibrarySidebar: View {
 
     @ViewBuilder
     private func folderOnlyMenu(_ folder: Folder) -> some View {
-        Button("New Subfolder…") {
-            state.collapsedFolders.remove(folder.id)
-            state.editRequest = .newFolder(parentID: folder.id, moving: nil)
-        }
         Button("Rename…") { state.editRequest = .renameFolder(folder.id) }
         Menu("Move To") {
             Button(folder.parentID == nil ? "✓ Top Level" : "Top Level") { store.moveFolder(folder.id, into: nil) }
@@ -279,6 +273,8 @@ struct SidebarRail: View {
         }
         .frame(width: Self.width)
         .background(.background.opacity(0.4))
+        .contentShape(Rectangle())
+        .contextMenu { NewItemHereMenuItems() }
     }
 
     /// One icon. Folders show their first letter so they can be told apart.
@@ -305,6 +301,12 @@ struct SidebarRail: View {
         }
         .buttonStyle(.plain)
         .help(name)
+        .contextMenu {
+            if filter != .bin {
+                let target = store.defaults(for: filter)
+                NewItemMenuItems(folderID: target.folderID, tagIDs: target.tagIDs, filter: filter)
+            }
+        }
     }
 }
 
@@ -524,7 +526,11 @@ struct EditSheet: View {
 
 // MARK: - Resizing
 
-/// A draggable column edge with a wide grab area and a visible grip.
+/// A resize bar between two columns, in the style of VS Code's sashes: at rest it's just a
+/// hairline; hover it and the left-right cursor shows at once, and after a short pause the bar
+/// lights up in the accent colour (straight away while dragging). It takes its own few points of
+/// space rather than overlapping the columns, because a text editor under the pointer keeps
+/// resetting the cursor to the I-beam.
 /// Drag to resize; double-click for the standard width. Optionally collapses when dragged very narrow.
 struct ResizeHandle: View {
     @Binding var width: CGFloat
@@ -534,58 +540,54 @@ struct ResizeHandle: View {
     var onCollapse: (() -> Void)? = nil
     var help = "Drag to resize. Double-click for the standard width."
 
-    /// How wide the grab area is. It extends over both neighbouring columns.
-    static let grabWidth: CGFloat = 16
+    /// How wide the bar is. All of it is the grab area.
+    static let gutterWidth: CGFloat = 6
+    /// How long the pointer rests on the bar before it lights up (VS Code uses 300 ms).
+    static let hoverDelay: TimeInterval = 0.3
 
     @State private var startWidth: CGFloat?
     @State private var hovering = false
+    @State private var highlighted = false
+    @State private var hoverWork: DispatchWorkItem?
 
-    private var active: Bool { hovering || startWidth != nil }
+    private var lit: Bool { highlighted || startWidth != nil }
 
     var body: some View {
-        Rectangle()
-            .fill(active ? Color.accentColor.opacity(0.6) : Color(nsColor: .separatorColor))
-            .frame(width: active ? 2 : 1)
-            .frame(width: 1)
-            .overlay(grip)
-            .overlay(
-                ResizeGrabArea(
-                    help: help,
-                    onHover: { hovering = $0 },
-                    onDrag: dragChanged,
-                    onDragEnd: { startWidth = nil },
-                    onDoubleClick: {
-                        withAnimation(.easeInOut(duration: 0.15)) { width = clamp(standardWidth) }
-                    }
-                )
-                .frame(width: Self.grabWidth)
+        ZStack {
+            Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
+            Rectangle()
+                .fill(Color.accentColor)
+                .opacity(lit ? 1 : 0)
+                .animation(.easeOut(duration: 0.1), value: lit)
+            ResizeGrabArea(
+                help: help,
+                onHover: hoverChanged,
+                onDrag: dragChanged,
+                onDragEnd: { startWidth = nil },
+                onDoubleClick: {
+                    withAnimation(.easeInOut(duration: 0.15)) { width = clamp(standardWidth) }
+                }
             )
-            .zIndex(1)
-            .onDisappear {
-                hovering = false
-                startWidth = nil
-            }
+        }
+        .frame(width: Self.gutterWidth)
+        .onDisappear {
+            hoverWork?.cancel()
+            hovering = false
+            highlighted = false
+            startWidth = nil
+        }
     }
 
-    /// A pill with three dots in the middle of the edge, so it's clear it can be dragged.
-    private var grip: some View {
-        VStack(spacing: 3) {
-            ForEach(0..<3, id: \.self) { _ in
-                Circle().frame(width: 3, height: 3)
-            }
+    private func hoverChanged(_ inside: Bool) {
+        hovering = inside
+        hoverWork?.cancel()
+        if inside {
+            let work = DispatchWorkItem { if hovering { highlighted = true } }
+            hoverWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverDelay, execute: work)
+        } else {
+            highlighted = false
         }
-        .foregroundStyle(active ? Color.white : Color.secondary)
-        .frame(width: 8, height: 30)
-        .background(
-            Capsule().fill(active ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            Capsule().strokeBorder(active ? Color.clear : Color(nsColor: .separatorColor), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(active ? 0.2 : 0.08), radius: 2, y: 1)
-        .scaleEffect(active ? 1.1 : 1)
-        .animation(.easeOut(duration: 0.12), value: active)
-        .allowsHitTesting(false)
     }
 
     /// Returns false when the drag collapsed the column, which ends the drag.

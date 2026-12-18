@@ -11,11 +11,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var window: NSWindow!
     private var statusItem: NSStatusItem!
     private var hotKey: HotKey?
+    private var quickNoteHotKey: HotKey?
+    private lazy var quickNote = QuickNotePanelController(store: store)
     private var cancellables = Set<AnyCancellable>()
     /// True while the window is wider than the user made it, to fit the sidebar.
     private var widenedForSidebar = false
 
     static let hotKeyDescription = "⌃⌥T"
+    static let quickNoteHotKeyDescription = "⌃⌥N"
 
     // MARK: Lifecycle
 
@@ -24,8 +27,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         buildWindow()
         buildStatusItem()
 
-        hotKey = HotKey(keyCode: kVK_ANSI_T, modifiers: controlKey | optionKey) { [weak self] in
+        hotKey = HotKey(id: 1, keyCode: kVK_ANSI_T, modifiers: controlKey | optionKey) { [weak self] in
             self?.toggleWindow()
+        }
+        quickNoteHotKey = HotKey(id: 2, keyCode: kVK_ANSI_N, modifiers: controlKey | optionKey) { [weak self] in
+            self?.toggleQuickNote()
         }
 
         state.$alwaysOnTop
@@ -142,6 +148,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let show = NSMenuItem(title: "Show / Hide Doris  (\(Self.hotKeyDescription))", action: #selector(toggleWindow), keyEquivalent: "")
         show.target = self
         menu.addItem(show)
+        let quick = NSMenuItem(title: "Quick Note  (\(Self.quickNoteHotKeyDescription))", action: #selector(toggleQuickNote), keyEquivalent: "")
+        quick.target = self
+        menu.addItem(quick)
         menu.addItem(.separator())
 
         addToggle(to: menu, title: "Always on Top", on: state.alwaysOnTop, action: #selector(toggleAlwaysOnTop))
@@ -225,6 +234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         store.createNote(in: state)
     }
 
+    @objc func toggleQuickNote() { quickNote.toggle() }
+
     @objc func toggleFocusMode() {
         guard state.openNoteID != nil else { NSSound.beep(); return }
         state.focusMode.toggle()
@@ -249,6 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let fileMenu = submenu(in: mainMenu, title: "File")
         fileMenu.addItem(item("New To-Do", #selector(newTodo), "n"))
         fileMenu.addItem(item("New Note", #selector(newNote), "n", [.command, .shift]))
+        fileMenu.addItem(item("Quick Note", #selector(toggleQuickNote), "n", [.command, .option]))
         fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let editMenu = submenu(in: mainMenu, title: "Edit")

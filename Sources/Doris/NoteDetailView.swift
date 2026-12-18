@@ -116,7 +116,7 @@ struct MainArea: View {
                     NoteDetailView(noteID: openID, compact: false)
                 } else if geo.size.width >= Self.wideEnough {
                     // The list's width is the person's choice, as long as the note keeps enough room.
-                    let maxList = max(AppState.minListWidth, geo.size.width - AppState.minNoteWidth)
+                    let maxList = max(AppState.minListWidth, geo.size.width - AppState.minNoteWidth - ResizeHandle.gutterWidth)
                     HStack(spacing: 0) {
                         ItemListView()
                             .frame(width: min(max(state.listWidth, AppState.minListWidth), maxList))

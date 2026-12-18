@@ -28,6 +28,8 @@ struct ItemListView: View {
                 EmptyState(symbol: state.search.isEmpty ? "tray" : "magnifyingglass",
                            title: state.search.isEmpty ? "No notes in \(store.title(for: filter)) yet" : "No matches",
                            subtitle: state.search.isEmpty ? "Press ⇧⌘N to write one." : "Try other words.")
+                    .contentShape(Rectangle())
+                    .contextMenu { NewItemHereMenuItems() }
             } else {
                 ScrollViewReader { proxy in
                     List {
@@ -59,7 +61,10 @@ struct ItemListView: View {
                                     NoteListRow(note: note)
                                 }
                             } header: {
-                                if showHeaders { SectionHeader(section: section) }
+                                if showHeaders {
+                                    SectionHeader(section: section)
+                                        .contextMenu { NewItemHereMenuItems(sectionID: section.id) }
+                                }
                             }
                         }
 
@@ -76,6 +81,8 @@ struct ItemListView: View {
                         }
                     }
                     .listStyle(.inset)
+                    // Right-click on empty space in the list.
+                    .contextMenu { NewItemHereMenuItems() }
                     .onChange(of: state.revealTodoID) { id in
                         guard let id else { return }
                         withAnimation { proxy.scrollTo(id, anchor: .center) }
@@ -207,6 +214,7 @@ struct AddTodoRow: View {
             state.editingTodoID = id
         }
         .help("Add a to-do here")
+        .contextMenu { NewItemHereMenuItems(sectionID: sectionID, todoAfter: after) }
     }
 }
 
@@ -335,12 +343,10 @@ struct TodoMenuItems: View {
 
     var body: some View {
         let position = siblings.firstIndex(of: todo.id)
+        // A new to-do goes right below this one, with the same folder and labels.
+        NewItemMenuItems(folderID: todo.folderID, tagIDs: todo.tagIDs, todoAfter: todo.done ? nil : todo.id)
+        Divider()
         Button(todo.done ? "Mark as Not Done" : "Mark as Done") { withAnimation { store.toggle(todo.id) } }
-        if !todo.done {
-            Button("Add To-Do Below") {
-                state.editingTodoID = store.insertTodo(after: todo.id, folderID: todo.folderID, tagIDs: todo.tagIDs)
-            }
-        }
         if let position, siblings.count > 1 {
             Divider()
             Button("Move Up") {
@@ -371,6 +377,8 @@ struct NoteMenuItems: View {
     let note: Note
 
     var body: some View {
+        NewItemMenuItems(folderID: note.folderID, tagIDs: note.tagIDs)
+        Divider()
         Button("Open") { state.openNoteID = note.id }
         Divider()
         OrganizeMenus(ref: .note(note.id))
@@ -433,28 +441,99 @@ extension Store {
     @discardableResult
     func createNote(in state: AppState, body: String = "") -> UUID {
         let target = defaults(for: state.filter)
-        let id = newNote(folderID: target.folderID, tagIDs: target.tagIDs)
+        return startNote(folderID: target.folderID, tagIDs: target.tagIDs, state: state, body: body)
+    }
+
+    /// Starts a new, empty to-do and puts the cursor in it. The list switches to `filter` if given,
+    /// otherwise it stays put unless it wouldn't show the new to-do, in which case it goes to its folder.
+    func startTodo(folderID: UUID?, tagIDs: [UUID], after anchor: UUID? = nil,
+                   showing filter: Filter? = nil, state: AppState) {
+        show(folderID: folderID, tagIDs: tagIDs, filter: filter, state: state)
+        if state.kindFilter == .notes { state.kindFilter = .all }
+        state.openNoteID = nil
+        state.editingTodoID = insertTodo(after: anchor, folderID: folderID, tagIDs: tagIDs)
+    }
+
+    /// Makes a note, opens it and puts the cursor in it. The list moves as for `startTodo`.
+    @discardableResult
+    func startNote(folderID: UUID?, tagIDs: [UUID], showing filter: Filter? = nil,
+                   state: AppState, body: String = "") -> UUID {
+        show(folderID: folderID, tagIDs: tagIDs, filter: filter, state: state)
+        let id = newNote(folderID: folderID, tagIDs: tagIDs)
         if !body.isEmpty, let i = notes.firstIndex(where: { $0.id == id }) { notes[i].body = body }
         if state.kindFilter == .todos { state.kindFilter = .all }
-        state.search = ""
         state.focusNoteID = id
         state.openNoteID = id
         return id
     }
 
-    /// Starts a new, empty to-do in a folder (e.g. from the sidebar's right-click menu) and puts the cursor in it.
-    func startTodo(inFolder folderID: UUID?, state: AppState) {
-        state.filter = folderID.map(Filter.folder) ?? .unfiled
-        state.openNoteID = nil
+    private func show(folderID: UUID?, tagIDs: [UUID], filter: Filter?, state: AppState) {
+        if let filter {
+            state.filter = filter
+        } else if !shows(folderID: folderID, tagIDs: tagIDs, in: state.filter) {
+            state.filter = Filter.forFolder(folderID)
+        }
         state.search = ""
-        if state.kindFilter == .notes { state.kindFilter = .all }
-        state.editingTodoID = insertTodo(after: nil, folderID: folderID, tagIDs: [])
+        // Open the folder in the sidebar so the new item shows there too.
+        state.collapsedFolders.remove(folderID ?? AppState.inboxKey)
     }
 
-    /// Makes a note in a folder and opens it.
-    func startNote(inFolder folderID: UUID?, state: AppState) {
-        state.filter = folderID.map(Filter.folder) ?? .unfiled
-        createNote(in: state)
+    /// Whether an item in this folder with these labels appears in the list for `filter`.
+    func shows(folderID: UUID?, tagIDs: [UUID], in filter: Filter) -> Bool {
+        switch filter {
+        case .all: return true
+        case .unfiled: return folderID == nil
+        case .folder(let id): return folderID.map { folderAndDescendants(id).contains($0) } ?? false
+        case .tag(let id): return tagIDs.contains(id)
+        case .bin: return false
+        }
+    }
+}
+
+extension Filter {
+    /// The list for a folder, or the Inbox for nil.
+    static func forFolder(_ id: UUID?) -> Filter { id.map(Filter.folder) ?? .unfiled }
+}
+
+/// "New To-Do", "New Note", "New Folder" and (in a folder) "New Subfolder" for a right-click menu. The new item goes into `folderID` with `tagIDs`;
+/// the to-do goes right after `todoAfter` if given. `filter` is the list to switch to (nil: stay if it shows the item).
+struct NewItemMenuItems: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var state: AppState
+    let folderID: UUID?
+    var tagIDs: [UUID] = []
+    var todoAfter: UUID? = nil
+    var filter: Filter? = nil
+
+    var body: some View {
+        Button("New To-Do") {
+            store.startTodo(folderID: folderID, tagIDs: tagIDs, after: todoAfter, showing: filter, state: state)
+        }
+        Button("New Note") {
+            store.startNote(folderID: folderID, tagIDs: tagIDs, showing: filter, state: state)
+        }
+        Divider()
+        Button("New Folder…") { state.editRequest = .newFolder(parentID: nil, moving: nil) }
+        // A subfolder of the folder this menu is about (none for the Inbox or a label).
+        if let folderID, let folder = store.folder(folderID) {
+            Button("New Subfolder in “\(folder.name)”…") {
+                state.collapsedFolders.remove(folderID)
+                state.editRequest = .newFolder(parentID: folderID, moving: nil)
+            }
+        }
+    }
+}
+
+/// The same, for the folder or label the list is showing (or a section of it).
+struct NewItemHereMenuItems: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var state: AppState
+    var sectionID = ""
+    var todoAfter: UUID? = nil
+
+    var body: some View {
+        let target = store.newTodoTarget(sectionID: sectionID, filter: state.filter == .bin ? .all : state.filter)
+        NewItemMenuItems(folderID: target.folderID, tagIDs: target.tagIDs, todoAfter: todoAfter)
     }
 }
 

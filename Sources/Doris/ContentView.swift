@@ -7,7 +7,10 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            // The signature: a thin line in the theme's gradient under the header.
+            Theme.gradient
+                .frame(height: 2)
+                .opacity(0.9)
 
             HStack(spacing: 0) {
                 if !state.focusMode {
@@ -26,7 +29,7 @@ struct ContentView: View {
                     } else {
                         SidebarRail()
                             .transition(.opacity)
-                        Divider()
+                        Theme.hairline.frame(width: 1)
                     }
                 }
                 MainArea()
@@ -34,6 +37,9 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 300, minHeight: 320)
+        .background(Theme.sidebar)
+        .tint(Theme.accent)
+        .fontDesign(.rounded)
         .modifier(DeleteConfirmation())
         .sheet(item: $state.editRequest) { request in
             EditSheet(request: request)
@@ -56,7 +62,7 @@ struct ContentView: View {
                 withAnimation(.easeInOut(duration: 0.15)) { state.showSidebar.toggle() }
             } label: {
                 Image(systemName: "sidebar.left")
-                    .foregroundStyle(state.showSidebar ? Color.accentColor : .secondary)
+                    .foregroundStyle(state.showSidebar ? Theme.accent : .secondary)
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
             }
@@ -77,20 +83,29 @@ struct ContentView: View {
             Spacer(minLength: 4)
 
             if !state.focusMode {
-                TextField(state.filter == .bin ? "Search Bin" : "Search", text: $state.search)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                    .frame(maxWidth: 150)
+                SearchField(prompt: state.filter == .bin ? "Search Bin" : "Search", text: $state.search)
+                    .frame(maxWidth: 160)
 
                 ViewOptionsMenu()
                     .disabled(state.filter == .bin)
             }
 
             Button {
+                NSApp.sendAction(#selector(AppDelegate.showThemes), to: nil, from: nil)
+            } label: {
+                Image(systemName: "paintpalette")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Themes (⌥⌘T)")
+
+            Button {
                 state.alwaysOnTop.toggle()
             } label: {
                 Image(systemName: state.alwaysOnTop ? "pin.fill" : "pin")
-                    .foregroundStyle(state.alwaysOnTop ? Color.accentColor : .secondary)
+                    .foregroundStyle(state.alwaysOnTop ? Theme.accent : .secondary)
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
             }
@@ -101,10 +116,12 @@ struct ContentView: View {
             Button {
                 state.miniMode = true
             } label: {
-                Image(systemName: "arrow.up.right.square.fill")
-                    .font(.system(size: 20))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 30, height: 30)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(Theme.gradientDiagonal, in: RoundedRectangle(cornerRadius: 8))
+                    .shadow(color: Theme.accent.opacity(0.35), radius: 4, y: 1)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -112,6 +129,7 @@ struct ContentView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
+        .background(Theme.chrome)
     }
 
     private var filterSymbol: String {
@@ -126,7 +144,7 @@ struct ContentView: View {
 
     private var filterColor: Color {
         if case .tag(let id) = state.filter, let tag = store.tag(id) { return tag.color.color }
-        return .accentColor
+        return Theme.accent
     }
 
     /// If the selected folder or label is gone, fall back to All.
@@ -159,6 +177,35 @@ struct ContentView: View {
         }
         let visible = store.filtered(store.notes, by: state.filter).contains { $0.id == id }
         if !visible { state.openNoteID = nil }
+    }
+}
+
+/// The header's search box: a raised rounded field that glows while you type in it.
+struct SearchField: View {
+    let prompt: String
+    @Binding var text: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(focused ? Theme.accent : .secondary)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .focused($focused)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Clear the search")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .modifier(ThemedFieldBackground(focused: focused, cornerRadius: 7))
     }
 }
 

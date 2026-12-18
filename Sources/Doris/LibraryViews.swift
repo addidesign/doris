@@ -13,44 +13,8 @@ struct LibrarySidebar: View {
     @State private var deletingFolder: Folder?
     @State private var deletingTag: Tag?
 
-    /// What's highlighted: the open note if there is one, otherwise the folder or label.
-    private var selection: Binding<SidebarSelection?> {
-        Binding(
-            get: { state.openNoteID.map(SidebarSelection.note) ?? .filter(state.filter) },
-            set: { new in
-                guard let new else { return }
-                switch new {
-                case .filter(let filter):
-                    state.openNoteID = nil
-                    state.filter = filter
-                case .note(let id):
-                    reveal(folderID: store.notes.first { $0.id == id }?.folderID)
-                    state.openNoteID = id
-                case .todo(let id):
-                    reveal(folderID: store.todos.first { $0.id == id }?.folderID)
-                    state.openNoteID = nil
-                    state.revealTodoID = id
-                }
-            }
-        )
-    }
-
-    /// Switch to the item's folder unless the current view already shows it.
-    private func reveal(folderID: UUID?) {
-        let inView: Bool
-        switch state.filter {
-        case .all: inView = true
-        case .unfiled: inView = folderID == nil
-        case .folder(let id): inView = folderID.map { store.folderAndDescendants(id).contains($0) } ?? false
-        case .tag, .bin: inView = false
-        }
-        if !inView { state.filter = folderID.map(Filter.folder) ?? .unfiled }
-        if state.kindFilter != .all { state.kindFilter = .all }
-        state.search = ""
-    }
-
     var body: some View {
-        List(selection: selection) {
+        List {
             row("All", symbol: "tray.full", filter: .all)
                 .contextMenu { NewItemMenuItems(folderID: nil, filter: .all) }
             folderOrInbox(nil)
@@ -105,6 +69,8 @@ struct LibrarySidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background(Theme.sidebar)
         // Right-click on empty space in the sidebar: new items go where the list is pointing.
         .contextMenu { NewItemHereMenuItems() }
         .alert("Delete folder “\(deletingFolder?.name ?? "")”?",
@@ -157,20 +123,26 @@ struct LibrarySidebar: View {
 
     private func row(_ title: String, symbol: String, color: Color? = nil, filter: Filter) -> some View {
         let count = filter == .bin ? store.binCount : store.count(filter, showing: state.kindFilter)
+        let selected = state.sidebarSelection == .filter(filter)
         return HStack(spacing: 6) {
             Image(systemName: symbol)
-                .foregroundStyle(color ?? Color.accentColor)
+                .foregroundStyle(color ?? Theme.accent)
                 .frame(width: 16)
-            Text(title).lineLimit(1)
+            Text(title)
+                .lineLimit(1)
+                .fontWeight(selected ? .semibold : .regular)
             Spacer(minLength: 4)
             if count > 0 {
                 Text("\(count)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 10, weight: .semibold))
                     .monospacedDigit()
+                    .foregroundStyle(selected ? Theme.accent : .secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(selected ? Theme.accent.opacity(0.18) : Theme.raised, in: Capsule())
             }
         }
-        .tag(SidebarSelection.filter(filter))
+        .modifier(SidebarRowStyle(selected: selected) { state.select(.filter(filter), store: store) })
     }
 
     private func sectionHeader(_ title: String, expanded: Binding<Bool>, help: String,
@@ -181,9 +153,10 @@ struct LibrarySidebar: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
-                    Text(title)
+                    SectionLabel(title: title)
                 }
                 .contentShape(Rectangle())
             }
@@ -272,7 +245,7 @@ struct SidebarRail: View {
                 .padding(.vertical, 6)
         }
         .frame(width: Self.width)
-        .background(.background.opacity(0.4))
+        .background(Theme.chrome)
         .contentShape(Rectangle())
         .contextMenu { NewItemHereMenuItems() }
     }
@@ -287,7 +260,7 @@ struct SidebarRail: View {
             ZStack {
                 Image(systemName: symbol)
                     .font(.system(size: 15))
-                    .foregroundStyle(color ?? Color.accentColor)
+                    .foregroundStyle(color ?? Theme.accent)
                 if let letter = initial?.first {
                     Text(String(letter).uppercased())
                         .font(.system(size: 8, weight: .bold))
@@ -296,7 +269,12 @@ struct SidebarRail: View {
                 }
             }
             .frame(width: 32, height: 28)
-            .background(selected ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(alignment: .leading) {
+                if selected {
+                    Capsule().fill(Theme.gradientDown).frame(width: 3, height: 16).offset(x: -6)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -408,12 +386,7 @@ struct SectionHeader<T: Identifiable>: View {
     let section: ItemSection<T>
 
     var body: some View {
-        Label {
-            Text(section.title).lineLimit(1)
-        } icon: {
-            Image(systemName: section.symbol)
-                .foregroundStyle(section.color ?? .secondary)
-        }
+        SectionLabel(title: section.title, symbol: section.symbol, color: section.color)
     }
 }
 
@@ -554,9 +527,9 @@ struct ResizeHandle: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
+            Rectangle().fill(Theme.hairline).frame(width: 1)
             Rectangle()
-                .fill(Color.accentColor)
+                .fill(Theme.gradientDown)
                 .opacity(lit ? 1 : 0)
                 .animation(.easeOut(duration: 0.1), value: lit)
             ResizeGrabArea(
@@ -704,6 +677,70 @@ private struct ResizeGrabArea: NSViewRepresentable {
     }
 }
 
+// MARK: - Sidebar selection
+
+extension AppState {
+    /// What's highlighted in the sidebar: the open note if there is one, otherwise the folder or label.
+    var sidebarSelection: SidebarSelection { openNoteID.map(SidebarSelection.note) ?? .filter(filter) }
+
+    func select(_ selection: SidebarSelection, store: Store) {
+        switch selection {
+        case .filter(let filter):
+            openNoteID = nil
+            self.filter = filter
+        case .note(let id):
+            reveal(folderID: store.notes.first { $0.id == id }?.folderID, store: store)
+            openNoteID = id
+        case .todo(let id):
+            reveal(folderID: store.todos.first { $0.id == id }?.folderID, store: store)
+            openNoteID = nil
+            revealTodoID = id
+        }
+    }
+
+    /// Switch to the item's folder unless the current view already shows it.
+    private func reveal(folderID: UUID?, store: Store) {
+        let inView: Bool
+        switch filter {
+        case .all: inView = true
+        case .unfiled: inView = folderID == nil
+        case .folder(let id): inView = folderID.map { store.folderAndDescendants(id).contains($0) } ?? false
+        case .tag, .bin: inView = false
+        }
+        if !inView { filter = folderID.map(Filter.folder) ?? .unfiled }
+        if kindFilter != .all { kindFilter = .all }
+        search = ""
+    }
+}
+
+/// A clickable sidebar row. Selected: an accent-tinted pill with a gradient bar on its left edge.
+/// Hovered: a faint raised fill. (Doris draws its own selection instead of the system's blue one.)
+struct SidebarRowStyle: ViewModifier {
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(selected ? Theme.selection : hovering ? Theme.raised.opacity(0.7) : .clear)
+            )
+            .overlay(alignment: .leading) {
+                if selected {
+                    Capsule().fill(Theme.gradientDown).frame(width: 3).padding(.vertical, 4)
+                }
+            }
+            .padding(.horizontal, -6)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .onTapGesture(perform: action)
+    }
+}
+
 // MARK: - Files in the sidebar
 
 enum SidebarSelection: Hashable {
@@ -725,9 +762,7 @@ struct SidebarFileRow: View {
                 Button {
                     withAnimation { store.toggle(todo.id) }
                 } label: {
-                    Image(systemName: "circle")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                    AccentCheckbox(done: false, size: 11)
                         .frame(width: 14)
                 }
                 .buttonStyle(.plain)
@@ -737,7 +772,7 @@ struct SidebarFileRow: View {
                     .lineLimit(1)
                     .foregroundStyle(todo.title.isEmpty ? .tertiary : .primary)
             }
-            .tag(SidebarSelection.todo(todo.id))
+            .modifier(SidebarRowStyle(selected: false) { state.select(.todo(todo.id), store: store) })
             .contextMenu { TodoMenuItems(todo: todo) }
             .help(todo.title)
 
@@ -745,13 +780,15 @@ struct SidebarFileRow: View {
             HStack(spacing: 5) {
                 Image(systemName: "note.text")
                     .font(.system(size: 11))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(Theme.note)
                     .frame(width: 14)
                 Text(note.title)
                     .font(.system(size: 12))
                     .lineLimit(1)
             }
-            .tag(SidebarSelection.note(note.id))
+            .modifier(SidebarRowStyle(selected: state.sidebarSelection == .note(note.id)) {
+                state.select(.note(note.id), store: store)
+            })
             .contextMenu { NoteMenuItems(note: note) }
             .help(note.title)
         }

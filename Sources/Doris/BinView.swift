@@ -54,7 +54,7 @@ struct BinView: View {
                 List(rows) { row in
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: row.isNote ? "note.text" : "checklist")
-                            .foregroundStyle(row.isNote ? Color.orange : .secondary)
+                            .foregroundStyle(row.isNote ? Theme.note : .secondary)
                             .frame(width: 16)
                             .padding(.top, 1)
                         VStack(alignment: .leading, spacing: 2) {
@@ -90,6 +90,7 @@ struct BinView: View {
                     }
                 }
                 .listStyle(.inset)
+                .scrollContentBackground(.hidden)
             }
 
             Divider()
@@ -99,6 +100,7 @@ struct BinView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 5)
         }
+        .background(Theme.list)
     }
 }
 

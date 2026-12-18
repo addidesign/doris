@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var hotKey: HotKey?
     private var quickNoteHotKey: HotKey?
     private lazy var quickNote = QuickNotePanelController(store: store)
+    private let themePicker = ThemePickerController()
     private lazy var miniIcon = MiniIconController(store: store,
                                                    onOpen: { [weak self] in self?.showWindow() },
                                                    menu: { [weak self] in self?.miniIconMenu() ?? NSMenu() })
@@ -40,6 +41,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         state.$alwaysOnTop
             .sink { [weak self] onTop in self?.window.level = onTop ? .floating : .normal }
+            .store(in: &cancellables)
+
+        // The theme sets light or dark for the whole app, whatever the system appearance.
+        ThemeManager.shared.$palette
+            .sink { [weak self] palette in
+                NSApp.appearance = NSAppearance(named: palette.isDark ? .darkAqua : .aqua)
+                self?.window.backgroundColor = Theme.nsHex(palette.chrome)
+            }
             .store(in: &cancellables)
 
         state.$miniMode
@@ -84,14 +93,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             defer: false
         )
         window.title = "Doris"
+        // The title bar takes the header's colour, so the two read as one.
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = Theme.nsChrome
         window.minSize = NSSize(width: 300, height: 320)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.contentView = NSHostingView(
-            rootView: ContentView()
-                .environmentObject(store)
-                .environmentObject(state)
+            rootView: ThemedRoot {
+                ContentView()
+                    .environmentObject(store)
+                    .environmentObject(state)
+            }
         )
         window.center()
         window.setFrameAutosaveName("DorisMainWindow")
@@ -211,7 +225,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         addToggle(to: menu, title: "Launch at Login", on: SMAppService.mainApp.status == .enabled, action: #selector(toggleLaunchAtLogin))
 
         menu.addItem(.separator())
-        for (title, action) in [("Restore from Backup…", #selector(restoreFromBackup)),
+        for (title, action) in [("Themes…", #selector(showThemes)),
+                                ("Restore from Backup…", #selector(restoreFromBackup)),
                                 ("Open Backups Folder", #selector(openBackupsFolder))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
@@ -296,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func toggleQuickNote() { quickNote.toggle() }
+    @objc func showThemes() { themePicker.show() }
 
     // MARK: Backups
 
@@ -391,6 +407,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         viewMenu.addItem(item("Bin", #selector(showBin), "b", [.command, .shift]))
         viewMenu.addItem(item("Toggle Always on Top", #selector(toggleAlwaysOnTop), "t", [.command, .shift]))
         viewMenu.addItem(item("Shrink to Corner Icon", #selector(enterMiniMode), "m", [.command, .shift]))
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(item("Themes…", #selector(showThemes), "t", [.command, .option]))
 
         let windowMenu = submenu(in: mainMenu, title: "Window")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")

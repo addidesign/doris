@@ -21,6 +21,12 @@ Needs macOS 13 or later and the Xcode Command Line Tools (`xcode-select --instal
 - **⌃⌥N** opens a **Quick Note** from any app: a small floating panel for jotting something down without bringing up the main window. The first line becomes the title. **⌘Return** saves it to the Inbox; **Esc** or clicking elsewhere hides it and keeps the draft for next time. It's also in the menu bar icon's menu and under File (⌥⌘N).
 - Use the menu bar icon to turn on **Launch at Login** (install to /Applications first) or hide the Dock icon.
 
+## Themes
+
+Click the palette button in the header (or View → Themes…, ⌥⌘T) to open the Themes window. Click a theme to apply it straight away; the window stays open so you can try a few. There are 28 themes: 27 dark and one light (Paper). Doris remembers your choice.
+
+The colours of macOS's own controls inside Doris (default buttons, focus rings) follow the theme from the next launch.
+
 ## Folders and labels
 
 There are no separate to-do and note sections: any folder can hold both. The sidebar lists **folders**, **labels** and the **Bin**.
@@ -84,6 +90,7 @@ A command also works mid-line after a space, e.g. `Call the bank /todo`. Notes a
 | ⌘1 / ⌘2 / ⌘3 | Show to-dos and notes / only to-dos / only notes |
 | ⇧⌘T | Turn Always on Top on or off |
 | ⇧⌘M | Shrink to the corner icon |
+| ⌥⌘T | Themes |
 | ⌘W | Hide the window |
 
 ## Data

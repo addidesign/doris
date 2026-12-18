@@ -137,7 +137,7 @@ struct SlashMenuView: View {
                             }
                             .padding(.horizontal, 8)
                             .frame(height: SlashMenuModel.rowHeight)
-                            .background(index == menu.selected ? Color.accentColor.opacity(0.22) : .clear,
+                            .background(index == menu.selected ? Theme.accent.opacity(0.22) : .clear,
                                         in: RoundedRectangle(cornerRadius: 6))
                             .contentShape(Rectangle())
                         }
@@ -154,8 +154,8 @@ struct SlashMenuView: View {
             }
         }
         .frame(width: Self.width, height: menu.height)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.12)))
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline))
         .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
     }
 }
@@ -187,6 +187,9 @@ struct NoteTextView: NSViewRepresentable {
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.drawsBackground = false
+        // Ember caret and selection, to match the rest of Doris.
+        textView.insertionPointColor = Theme.nsAccent
+        textView.selectedTextAttributes = [.backgroundColor: Theme.nsAccent.withAlphaComponent(0.3)]
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -634,11 +637,12 @@ enum NoteStyler {
             } else if inCode {
                 style([.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)])
             } else if text.hasPrefix("# ") {
-                style([.font: NSFont.systemFont(ofSize: 21, weight: .bold)]); dimPrefix(2)
+                style([.font: Theme.roundedFont(size: 22, weight: .bold)]); dimPrefix(2)
             } else if text.hasPrefix("## ") {
-                style([.font: NSFont.systemFont(ofSize: 17, weight: .bold)]); dimPrefix(3)
+                style([.font: Theme.roundedFont(size: 17, weight: .bold)]); dimPrefix(3)
             } else if text.hasPrefix("### ") {
-                style([.font: NSFont.systemFont(ofSize: 14, weight: .semibold)]); dimPrefix(4)
+                style([.font: Theme.roundedFont(size: 14, weight: .semibold),
+                       .foregroundColor: Theme.nsAccent]); dimPrefix(4)
             } else if text.hasPrefix("> ") {
                 style([.foregroundColor: NSColor.secondaryLabelColor,
                        .font: NSFontManager.shared.convert(baseFont, toHaveTrait: .italicFontMask)])
@@ -646,12 +650,12 @@ enum NoteStyler {
             } else if text.hasPrefix("☑ ") {
                 style([.foregroundColor: NSColor.secondaryLabelColor,
                        .strikethroughStyle: NSUnderlineStyle.single.rawValue])
-                style([.foregroundColor: NSColor.controlAccentColor, .strikethroughStyle: 0],
+                style([.foregroundColor: Theme.nsAccent, .strikethroughStyle: 0],
                       NSRange(location: line.location, length: 1))
             } else if text.hasPrefix("☐ ") {
                 style([.foregroundColor: NSColor.secondaryLabelColor], NSRange(location: line.location, length: 1))
             } else if text.hasPrefix("- ") {
-                dimPrefix(1)
+                style([.foregroundColor: Theme.nsAccent], NSRange(location: line.location, length: 1))
             } else if text.hasPrefix("─") {
                 style([.foregroundColor: NSColor.tertiaryLabelColor])
             }

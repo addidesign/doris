@@ -37,6 +37,7 @@ struct ItemListView: View {
                             // An empty folder still gets a place to start typing.
                             Section {
                                 AddTodoRow(sectionID: "", after: nil)
+                                    .listRowSeparator(.hidden)
                             } footer: {
                                 Text("Nothing in \(store.title(for: filter)) yet. Add a to-do, or press ⇧⌘N for a note.")
                                     .font(.caption)
@@ -50,15 +51,18 @@ struct ItemListView: View {
                                 let ids = todos.map(\.id)
                                 ForEach(todos) { todo in
                                     TodoRow(todo: todo, showFolder: false, siblings: ids)
+                                        .listRowSeparator(.hidden)
                                 }
                                 .onMove { store.moveTodos(in: ids, from: $0, to: $1) }
 
                                 if canAddTodos {
                                     AddTodoRow(sectionID: section.id, after: ids.last)
+                                        .listRowSeparator(.hidden)
                                 }
 
                                 ForEach(section.items.compactMap(\.note)) { note in
                                     NoteListRow(note: note)
+                                        .listRowSeparator(.hidden)
                                 }
                             } header: {
                                 if showHeaders {
@@ -73,6 +77,7 @@ struct ItemListView: View {
                                 if showCompleted {
                                     ForEach(completed) { todo in
                                         TodoRow(todo: todo, showFolder: true, siblings: [])
+                                            .listRowSeparator(.hidden)
                                     }
                                 }
                             } header: {
@@ -81,6 +86,7 @@ struct ItemListView: View {
                         }
                     }
                     .listStyle(.inset)
+                    .scrollContentBackground(.hidden)
                     // Right-click on empty space in the list.
                     .contextMenu { NewItemHereMenuItems() }
                     .onChange(of: state.revealTodoID) { id in
@@ -100,7 +106,12 @@ struct ItemListView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 5)
         }
-        .onAppear { if state.openNoteID == nil && state.editingTodoID == nil { inputFocused = true } }
+        .background(Theme.list)
+        .onAppear {
+            guard state.openNoteID == nil && state.editingTodoID == nil else { return }
+            // After the window is up, or the search box takes the cursor as the first field.
+            DispatchQueue.main.async { inputFocused = true }
+        }
         .onChange(of: state.focusNewTodo) { _ in inputFocused = true }
     }
 
@@ -124,9 +135,11 @@ struct ItemListView: View {
 
     private var addBar: some View {
         HStack(spacing: 8) {
-            Image(systemName: "plus.circle.fill")
-                .foregroundStyle(Color.accentColor)
-                .font(.system(size: 15))
+            Image(systemName: "plus")
+                .font(.system(size: 10, weight: .heavy))
+                .foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(Theme.gradientDiagonal, in: RoundedRectangle(cornerRadius: 5))
             TextField(placeholder, text: $newTitle)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
@@ -143,12 +156,16 @@ struct ItemListView: View {
 
             Button(action: addNote) {
                 Image(systemName: "square.and.pencil")
+                    .foregroundStyle(Theme.note)
             }
             .buttonStyle(.borderless)
             .help("New note (⇧⌘N). Or type a title and press ⌘↩.")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .modifier(ThemedFieldBackground(focused: inputFocused))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
     }
 
     private var placeholder: String {
@@ -203,7 +220,7 @@ struct AddTodoRow: View {
                 .font(.system(size: 13))
             Spacer()
         }
-        .foregroundStyle(hovering ? Color.accentColor : Color.secondary.opacity(0.7))
+        .foregroundStyle(hovering ? Theme.accent : Color.secondary.opacity(0.7))
         .padding(.vertical, 2)
         .padding(.leading, 14)
         .contentShape(Rectangle())
@@ -246,9 +263,8 @@ struct TodoRow: View {
             Button {
                 withAnimation { store.toggle(todo.id) }
             } label: {
-                Image(systemName: todo.done ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 16))
-                    .foregroundStyle(todo.done ? Color.accentColor : .secondary)
+                AccentCheckbox(done: todo.done)
+                    .padding(.top, 1)
             }
             .buttonStyle(.plain)
             .help(todo.done ? "Mark as not done" : "Mark as done")
@@ -301,7 +317,7 @@ struct TodoRow: View {
         }
         .padding(.vertical, 3)
         .padding(.horizontal, 2)
-        .background(isRevealed ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(isRevealed ? Theme.accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .animation(.easeOut(duration: 0.3), value: isRevealed)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -392,16 +408,17 @@ struct NoteListRow: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var state: AppState
     let note: Note
+    @State private var hovering = false
 
     private var isOpen: Bool { state.openNoteID == note.id }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "note.text")
-                .font(.system(size: 14))
-                .foregroundStyle(Color.orange)
-                .frame(width: 16)
-                .padding(.top, 1)
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "text.alignleft")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(Theme.note)
+                .frame(width: 22, height: 22)
+                .background(Theme.note.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(note.title)
@@ -421,10 +438,18 @@ struct NoteListRow: View {
                 .foregroundStyle(.tertiary)
                 .padding(.top, 3)
         }
-        .padding(.vertical, 3)
-        .padding(.horizontal, 4)
-        .background(isOpen ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.vertical, 7)
+        .padding(.horizontal, 8)
+        .background(isOpen ? Theme.selection : hovering ? Theme.raisedHover : Theme.raised,
+                    in: RoundedRectangle(cornerRadius: 9))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(isOpen ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.hairline),
+                              lineWidth: isOpen ? 1.2 : 1)
+        )
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .onTapGesture { state.openNoteID = note.id }
         .contextMenu { NoteMenuItems(note: note) }
     }
@@ -546,7 +571,8 @@ struct EmptyState: View {
         VStack(spacing: 8) {
             Image(systemName: symbol)
                 .font(.system(size: 34, weight: .light))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.gradientDiagonal)
+                .opacity(0.8)
             Text(title).font(.headline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Text(subtitle).font(.callout).foregroundStyle(.tertiary).multilineTextAlignment(.center)
         }

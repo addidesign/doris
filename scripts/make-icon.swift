@@ -1,4 +1,5 @@
-// Draws Doris's 1024×1024 app icon: a "D" with a checkmark inside, on a warm gradient.
+// Draws Doris's 1024×1024 app icon in the Arctic Night theme: a dark navy tile with the "D" and its
+// checkmark drawn in the theme's icy gradient (pale blue → blue → lavender), with a soft glow.
 // Build and run: swiftc scripts/make-icon.swift -o build/make-icon && build/make-icon Resources/AppIcon.png
 import AppKit
 
@@ -10,73 +11,96 @@ guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size), p
                                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { exit(1) }
 
 NSGraphicsContext.saveGraphicsState()
-NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+let graphics = NSGraphicsContext(bitmapImageRep: rep)!
+NSGraphicsContext.current = graphics
+let ctx = graphics.cgContext
 
-func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> NSColor {
-    NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> CGColor {
+    CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
             blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
 }
 
+func gradient(_ colors: [CGColor], _ locations: [CGFloat]) -> CGGradient {
+    CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors as CFArray, locations: locations)!
+}
+
+// Arctic Night's icy gradient, top-left to bottom-right.
+let ice = gradient([rgb(0xE0F2FE), rgb(0x93C5FD), rgb(0x818CF8)], [0, 0.5, 1])
+
 // Rounded square with a soft drop shadow, inset like standard macOS icons.
-let tile = NSRect(x: 100, y: 100, width: 824, height: 824)
-let tilePath = NSBezierPath(roundedRect: tile, xRadius: 186, yRadius: 186)
+let tile = CGRect(x: 100, y: 100, width: 824, height: 824)
+let tilePath = CGPath(roundedRect: tile, cornerWidth: 186, cornerHeight: 186, transform: nil)
 
-NSGraphicsContext.saveGraphicsState()
-let shadow = NSShadow()
-shadow.shadowColor = NSColor.black.withAlphaComponent(0.25)
-shadow.shadowBlurRadius = 24
-shadow.shadowOffset = NSSize(width: 0, height: -10)
-shadow.set()
-rgb(0xF2547D).setFill()
-tilePath.fill()
-NSGraphicsContext.restoreGraphicsState()
+ctx.saveGState()
+ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: rgb(0x000000, 0.35))
+ctx.addPath(tilePath)
+ctx.setFillColor(rgb(0x0F141A))
+ctx.fillPath()
+ctx.restoreGState()
 
-NSGradient(colors: [rgb(0xFFA25C), rgb(0xFF6F61), rgb(0xE8457A)],
-           atLocations: [0, 0.5, 1], colorSpace: .sRGB)!
-    .draw(in: tilePath, angle: -90)
+// The tile: deep navy, a little lighter at the top, with a faint icy glow behind the letter.
+ctx.saveGState()
+ctx.addPath(tilePath)
+ctx.clip()
+ctx.drawLinearGradient(gradient([rgb(0x1C2533), rgb(0x0C1016)], [0, 1]),
+                       start: CGPoint(x: 512, y: tile.maxY), end: CGPoint(x: 512, y: tile.minY), options: [])
+ctx.drawRadialGradient(gradient([rgb(0x93C5FD, 0.22), rgb(0x818CF8, 0)], [0, 1]),
+                       startCenter: CGPoint(x: 512, y: 540), startRadius: 0,
+                       endCenter: CGPoint(x: 512, y: 540), endRadius: 430, options: [])
+ctx.restoreGState()
 
-// Gentle highlight across the top half.
-NSGraphicsContext.saveGraphicsState()
-tilePath.addClip()
-NSGradient(starting: NSColor.white.withAlphaComponent(0.18), ending: NSColor.white.withAlphaComponent(0))!
-    .draw(in: NSRect(x: tile.minX, y: tile.midY, width: tile.width, height: tile.height / 2), angle: -90)
-NSGraphicsContext.restoreGraphicsState()
+// A hairline rim so the dark tile holds its shape on a dark Dock.
+ctx.saveGState()
+ctx.addPath(CGPath(roundedRect: tile.insetBy(dx: 2, dy: 2), cornerWidth: 184, cornerHeight: 184, transform: nil))
+ctx.setStrokeColor(rgb(0xFFFFFF, 0.10))
+ctx.setLineWidth(4)
+ctx.strokePath()
+ctx.restoreGState()
 
-// The "D": a straight back and a half-circle bowl, drawn as a thick rounded outline.
+// The "D": a straight back and a half-circle bowl, as a thick rounded outline.
 let left: CGFloat = 300, bottom: CGFloat = 262, top: CGFloat = 762
 let radius = (top - bottom) / 2
-let bowlCenter = NSPoint(x: 744 - radius, y: (top + bottom) / 2)
-let letter = NSBezierPath()
-letter.move(to: NSPoint(x: left, y: bottom))
-letter.line(to: NSPoint(x: left, y: top))
-letter.line(to: NSPoint(x: bowlCenter.x, y: top))
-letter.appendArc(withCenter: bowlCenter, radius: radius, startAngle: 90, endAngle: -90, clockwise: true)
-letter.close()
-letter.lineWidth = 74
-letter.lineJoinStyle = .round
-letter.lineCapStyle = .round
+let bowlCenter = CGPoint(x: 744 - radius, y: (top + bottom) / 2)
+let letter = CGMutablePath()
+letter.move(to: CGPoint(x: left, y: bottom))
+letter.addLine(to: CGPoint(x: left, y: top))
+letter.addLine(to: CGPoint(x: bowlCenter.x, y: top))
+letter.addArc(center: bowlCenter, radius: radius, startAngle: .pi / 2, endAngle: -.pi / 2, clockwise: true)
+letter.closeSubpath()
+let letterOutline = letter.copy(strokingWithWidth: 74, lineCap: .round, lineJoin: .round, miterLimit: 10)
 
 // The checkmark inside the D.
-let check = NSBezierPath()
-check.move(to: NSPoint(x: 405, y: 518))
-check.line(to: NSPoint(x: 482, y: 438))
-check.line(to: NSPoint(x: 628, y: 604))
-check.lineWidth = 66
-check.lineJoinStyle = .round
-check.lineCapStyle = .round
+let check = CGMutablePath()
+check.move(to: CGPoint(x: 405, y: 518))
+check.addLine(to: CGPoint(x: 482, y: 438))
+check.addLine(to: CGPoint(x: 628, y: 604))
+let checkOutline = check.copy(strokingWithWidth: 66, lineCap: .round, lineJoin: .round, miterLimit: 10)
 
-NSGraphicsContext.saveGraphicsState()
-let markShadow = NSShadow()
-markShadow.shadowColor = rgb(0x8A1F3D, 0.35)
-markShadow.shadowBlurRadius = 14
-markShadow.shadowOffset = NSSize(width: 0, height: -6)
-markShadow.set()
-NSColor.white.setStroke()
-letter.stroke()
-check.stroke()
-NSGraphicsContext.restoreGraphicsState()
+let mark = CGMutablePath()
+mark.addPath(letterOutline)
+mark.addPath(checkOutline)
+
+// Glow under the mark.
+ctx.saveGState()
+ctx.setShadow(offset: .zero, blur: 40, color: rgb(0x93C5FD, 0.55))
+ctx.addPath(mark)
+ctx.setFillColor(rgb(0x93C5FD))
+ctx.fillPath()
+ctx.restoreGState()
+
+// The mark itself, filled with the icy gradient.
+ctx.saveGState()
+ctx.addPath(mark)
+ctx.clip()
+ctx.drawLinearGradient(ice, start: CGPoint(x: 260, y: 790), end: CGPoint(x: 780, y: 230), options: [])
+ctx.restoreGState()
 
 NSGraphicsContext.restoreGraphicsState()
 
 guard let png = rep.representation(using: .png, properties: [:]) else { exit(1) }
-try png.write(to: URL(fileURLWithPath: output))
+do {
+    try png.write(to: URL(fileURLWithPath: output))
+} catch {
+    print("Could not write \(output): \(error)")
+    exit(1)
+}

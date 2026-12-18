@@ -63,9 +63,11 @@ final class QuickNotePanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.onCancel = { [weak self] in self?.hide() }
         panel.contentView = NSHostingView(
-            rootView: QuickNoteView(draft: draft,
-                                    onSave: { [weak self] in self?.save() },
-                                    onClose: { [weak self] in self?.hide() })
+            rootView: ThemedRoot {
+                QuickNoteView(draft: draft,
+                              onSave: { [weak self] in self?.save() },
+                              onClose: { [weak self] in self?.hide() })
+            }
         )
         panel.setFrameAutosaveName("DorisQuickNote")
         return panel
@@ -127,7 +129,7 @@ struct QuickNoteView: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "square.and.pencil")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.note)
                 Text("Quick Note")
                     .font(.headline)
                 Spacer()
@@ -170,6 +172,8 @@ struct QuickNoteView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
         }
-        .background(.regularMaterial)
+        .background(Theme.editor)
+        .tint(Theme.accent)
+        .fontDesign(.rounded)
     }
 }

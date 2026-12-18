@@ -75,8 +75,9 @@ struct NoteDetailView: View {
             .font(.caption)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
+            .background(Theme.chrome)
 
-            Divider()
+            Theme.hairline.frame(height: 1)
 
             NoteEditor(noteID: noteID, autoFocus: state.focusNoteID == noteID || state.focusMode) {
                 // Esc in the editor leaves focus mode.
@@ -88,6 +89,7 @@ struct NoteDetailView: View {
             .frame(maxWidth: state.focusMode ? 720 : .infinity)
             .frame(maxWidth: .infinity)
         }
+        .background(Theme.editor)
         .id(noteID)
         .onDisappear { if state.focusNoteID == noteID { state.focusNoteID = nil } }
     }

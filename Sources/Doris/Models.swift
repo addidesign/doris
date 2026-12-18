@@ -66,7 +66,12 @@ struct Note: Identifiable, Codable, Equatable, Filable {
             .filter { !$0.isEmpty }
     }
 
-    var title: String { lines.first ?? "New Note" }
+    /// The first line, without Markdown-style markers such as "# " or "- ".
+    var title: String {
+        guard let first = lines.first else { return "New Note" }
+        let bare = first.replacingOccurrences(of: #"^(#{1,3}|>|-|☐|☑)\s+"#, with: "", options: .regularExpression)
+        return bare.isEmpty ? first : bare
+    }
     var preview: String { lines.dropFirst().first ?? "No additional text" }
 }
 

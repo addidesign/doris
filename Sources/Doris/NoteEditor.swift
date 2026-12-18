@@ -69,7 +69,7 @@ struct NoteEditor: View {
 
                 if store.notes.first(where: { $0.id == noteID })?.body.isEmpty ?? true {
                     Text("Start typing, or type / for commands")
-                        .font(.system(size: 13))
+                        .font(.system(size: NoteStyler.bodySize))
                         .foregroundStyle(.tertiary)
                         .padding(.leading, NoteTextView.inset.width + 5)
                         .padding(.top, NoteTextView.inset.height)
@@ -610,13 +610,24 @@ final class NoteEditorCoordinator: NSObject, NSTextViewDelegate {
 
 /// Styles headings, quotes, checkboxes and code while keeping the note as plain text.
 enum NoteStyler {
-    static let baseFont = NSFont.systemFont(ofSize: 13)
+    /// Body text size, and the extra space between lines (on top of the font's own line height).
+    static let bodySize: CGFloat = 14
+    static let lineSpacing: CGFloat = 5
+    static let baseFont = NSFont.systemFont(ofSize: bodySize)
+
+    /// Spacing added below every line. Extra space goes below, so the first line stays put.
+    static let paragraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = lineSpacing
+        return style
+    }()
 
     static func apply(to textView: NSTextView) {
         guard let storage = textView.textStorage else { return }
         let s = storage.string as NSString
         let full = NSRange(location: 0, length: s.length)
-        let base: [NSAttributedString.Key: Any] = [.font: baseFont, .foregroundColor: NSColor.textColor]
+        let base: [NSAttributedString.Key: Any] = [.font: baseFont, .foregroundColor: NSColor.textColor,
+                                                   .paragraphStyle: paragraphStyle]
 
         storage.beginEditing()
         storage.setAttributes(base, range: full)
@@ -632,16 +643,16 @@ enum NoteStyler {
 
             if text.hasPrefix("```") {
                 inCode.toggle()
-                style([.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+                style([.font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
                        .foregroundColor: NSColor.tertiaryLabelColor])
             } else if inCode {
-                style([.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)])
+                style([.font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)])
             } else if text.hasPrefix("# ") {
-                style([.font: Theme.roundedFont(size: 22, weight: .bold)]); dimPrefix(2)
+                style([.font: Theme.roundedFont(size: 24, weight: .bold)]); dimPrefix(2)
             } else if text.hasPrefix("## ") {
-                style([.font: Theme.roundedFont(size: 17, weight: .bold)]); dimPrefix(3)
+                style([.font: Theme.roundedFont(size: 19, weight: .bold)]); dimPrefix(3)
             } else if text.hasPrefix("### ") {
-                style([.font: Theme.roundedFont(size: 14, weight: .semibold),
+                style([.font: Theme.roundedFont(size: 16, weight: .semibold),
                        .foregroundColor: Theme.nsAccent]); dimPrefix(4)
             } else if text.hasPrefix("> ") {
                 style([.foregroundColor: NSColor.secondaryLabelColor,

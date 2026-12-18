@@ -144,10 +144,12 @@ struct QuickNoteView: View {
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $draft.text)
-                    .font(.body)
+                    .font(.system(size: NoteStyler.bodySize))
+                    .lineSpacing(NoteStyler.lineSpacing)
                     .scrollContentBackground(.hidden)
                 if draft.text.isEmpty {
                     Text("The first line becomes the title…")
+                        .font(.system(size: NoteStyler.bodySize))
                         .foregroundStyle(.tertiary)
                         .padding(.leading, 5)
                         .allowsHitTesting(false)

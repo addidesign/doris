@@ -87,4 +87,10 @@ A command also works mid-line after a space, e.g. `Call the bank /todo`. Notes a
 ## Data
 
 Everything saves automatically to `~/Library/Application Support/Doris/data.json`.
+
+### Backups
+
+Once a day, before the first change, Doris copies `data.json` into the `Backups` folder beside it as `data-YYYY-MM-DD.json`, so each backup is how things stood at the start of that day. The last 14 days are kept.
+
+To go back to one, choose **Restore from Backup…** (File menu or the menu bar icon) and pick a file. Your current data is saved first as `data-before-restore-….json`, so a restore can be undone the same way. **Open Backups Folder** shows the files in Finder.
 Data from before the app was renamed stays in `~/Library/Application Support/TodoYeah/` as a backup.

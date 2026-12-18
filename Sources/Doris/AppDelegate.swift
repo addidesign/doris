@@ -3,6 +3,7 @@ import Carbon
 import Combine
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let store = Store()
@@ -158,6 +159,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         addToggle(to: menu, title: "Launch at Login", on: SMAppService.mainApp.status == .enabled, action: #selector(toggleLaunchAtLogin))
 
         menu.addItem(.separator())
+        for (title, action) in [("Restore from Backup…", #selector(restoreFromBackup)),
+                                ("Open Backups Folder", #selector(openBackupsFolder))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Doris", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
@@ -236,6 +245,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc func toggleQuickNote() { quickNote.toggle() }
 
+    // MARK: Backups
+
+    @objc func openBackupsFolder() {
+        try? FileManager.default.createDirectory(at: store.backupsURL, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(store.backupsURL)
+    }
+
+    /// Pick a backup, confirm, then replace everything with it. The current data is backed up first.
+    @objc func restoreFromBackup() {
+        showWindow()
+        try? FileManager.default.createDirectory(at: store.backupsURL, withIntermediateDirectories: true)
+        let panel = NSOpenPanel()
+        panel.title = "Restore from Backup"
+        panel.message = "Choose a backup. Daily backups are named by the date they were made."
+        panel.prompt = "Restore"
+        panel.directoryURL = store.backupsURL
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let confirm = NSAlert()
+        confirm.messageText = "Replace everything with “\(url.lastPathComponent)”?"
+        confirm.informativeText = "All your current to-dos, notes, folders and labels are replaced by the backup's. They're saved to the Backups folder first, so you can restore them again if you change your mind."
+        confirm.addButton(withTitle: "Restore")
+        confirm.addButton(withTitle: "Cancel")
+        guard confirm.runModal() == .alertFirstButtonReturn else { return }
+
+        do {
+            try store.restore(from: url)
+            // Nothing that was open may exist any more.
+            state.focusMode = false
+            state.openNoteID = nil
+            state.editingTodoID = nil
+            state.filter = .all
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn't restore “\(url.lastPathComponent)”"
+            alert.informativeText = "Nothing was changed. The file may not be a Doris backup. (\(error.localizedDescription))"
+            alert.runModal()
+        }
+    }
+
     @objc func toggleFocusMode() {
         guard state.openNoteID != nil else { NSSound.beep(); return }
         state.focusMode.toggle()
@@ -261,6 +313,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         fileMenu.addItem(item("New To-Do", #selector(newTodo), "n"))
         fileMenu.addItem(item("New Note", #selector(newNote), "n", [.command, .shift]))
         fileMenu.addItem(item("Quick Note", #selector(toggleQuickNote), "n", [.command, .option]))
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(item("Restore from Backup…", #selector(restoreFromBackup), ""))
+        fileMenu.addItem(item("Open Backups Folder", #selector(openBackupsFolder), ""))
+        fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let editMenu = submenu(in: mainMenu, title: "Edit")

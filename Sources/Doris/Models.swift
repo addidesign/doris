@@ -243,16 +243,10 @@ final class Store: ObservableObject {
 
     private func load() {
         guard let data = try? Data(contentsOf: fileURL) else { return }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
         do {
-            let file = try decoder.decode(SaveFile.self, from: data)
-            todos = file.todos
-            notes = file.notes
-            folders = file.folders ?? []
-            tags = file.tags ?? []
-            binTodos = file.binTodos ?? []
-            binNotes = file.binNotes ?? []
+            let file = try Self.decode(data)
+            apply(file)
+            backUpIfNeeded()
             if (file.version ?? 1) < SaveFile.currentVersion { saveNow() }
         } catch {
             // Keep the unreadable file instead of overwriting it.
@@ -263,7 +257,23 @@ final class Store: ObservableObject {
         }
     }
 
+    private static func decode(_ data: Data) throws -> SaveFile {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(SaveFile.self, from: data)
+    }
+
+    private func apply(_ file: SaveFile) {
+        todos = file.todos
+        notes = file.notes
+        folders = file.folders ?? []
+        tags = file.tags ?? []
+        binTodos = file.binTodos ?? []
+        binNotes = file.binNotes ?? []
+    }
+
     func saveNow() {
+        backUpIfNeeded()
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -274,6 +284,64 @@ final class Store: ObservableObject {
         } catch {
             NSLog("Doris: save failed: \(error)")
         }
+    }
+
+    // MARK: Backups
+
+    /// Daily copies of data.json, named data-YYYY-MM-DD.json.
+    var backupsURL: URL { fileURL.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true) }
+    static let dailyBackupsToKeep = 14
+    private var lastBackupDay: String?
+
+    /// Once a day, before the day's first save, copies data.json into Backups, so each backup is
+    /// how things stood at the start of that day. Only the last `dailyBackupsToKeep` days are kept.
+    private func backUpIfNeeded() {
+        let day = Self.stamp(Date(), format: "yyyy-MM-dd")
+        guard lastBackupDay != day else { return }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: fileURL.path) else { return }
+        let target = backupsURL.appendingPathComponent("data-\(day).json")
+        do {
+            try fm.createDirectory(at: backupsURL, withIntermediateDirectories: true)
+            if !fm.fileExists(atPath: target.path) { try fm.copyItem(at: fileURL, to: target) }
+            lastBackupDay = day
+        } catch {
+            NSLog("Doris: daily backup failed: \(error)")
+            return
+        }
+        pruneDailyBackups()
+    }
+
+    private func pruneDailyBackups() {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: backupsURL.path) else { return }
+        // Only the dated daily files; copies made before a restore are left alone.
+        let daily = names.filter { $0.range(of: #"^data-\d{4}-\d{2}-\d{2}\.json$"#, options: .regularExpression) != nil }
+            .sorted()
+        for name in daily.dropLast(Self.dailyBackupsToKeep) {
+            try? fm.removeItem(at: backupsURL.appendingPathComponent(name))
+        }
+    }
+
+    /// Replaces everything with the contents of a backup. The current data is copied into
+    /// Backups first (data-before-restore-….json), so a restore can itself be undone.
+    func restore(from url: URL) throws {
+        let file = try Self.decode(Data(contentsOf: url))
+        let fm = FileManager.default
+        if fm.fileExists(atPath: fileURL.path) {
+            try fm.createDirectory(at: backupsURL, withIntermediateDirectories: true)
+            let stamp = Self.stamp(Date(), format: "yyyy-MM-dd-HHmmss")
+            try fm.copyItem(at: fileURL, to: backupsURL.appendingPathComponent("data-before-restore-\(stamp).json"))
+        }
+        apply(file)
+        saveNow()
+    }
+
+    private static func stamp(_ date: Date, format: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = format
+        return formatter.string(from: date)
     }
 
     // MARK: Folders

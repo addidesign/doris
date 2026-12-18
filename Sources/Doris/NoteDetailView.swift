@@ -1,0 +1,137 @@
+import SwiftUI
+
+/// An open note: a bar with its folder and labels, then the editor.
+struct NoteDetailView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var state: AppState
+    let noteID: UUID
+    /// In a narrow window the note replaces the list, so it gets a Back button instead of Close.
+    let compact: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button(action: close) {
+                    if compact && !state.focusMode {
+                        Label(store.title(for: state.filter), systemImage: "chevron.left")
+                            .lineLimit(1)
+                    } else {
+                        Image(systemName: "xmark")
+                    }
+                }
+                .buttonStyle(.borderless)
+                .keyboardShortcut("[", modifiers: .command)
+                .help(compact ? "Back to the list (⌘[)" : "Close note (⌘[)")
+
+                Divider().frame(height: 14)
+
+                Menu {
+                    FolderMenuItems(ref: .note(noteID))
+                } label: {
+                    Label(store.folderPath(store.folderID(of: .note(noteID))), systemImage: "folder")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Move to another folder")
+
+                TagChips(ids: store.tagIDs(of: .note(noteID)))
+
+                Spacer(minLength: 0)
+
+                Menu {
+                    LabelMenuItems(ref: .note(noteID))
+                } label: {
+                    Image(systemName: "tag")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Labels")
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { state.focusMode.toggle() }
+                } label: {
+                    Image(systemName: state.focusMode
+                          ? "arrow.down.right.and.arrow.up.left"
+                          : "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(.borderless)
+                .help(state.focusMode ? "Leave focus mode (⇧⌘F or Esc)" : "Focus on this note (⇧⌘F)")
+
+                Menu {
+                    if let note = store.notes.first(where: { $0.id == noteID }) {
+                        Button("Turn into To-Do") { turnIntoTodo(note: note, store: store, state: state) }
+                        Divider()
+                        Button("Move to Bin…", role: .destructive) { state.pendingDelete = .toBin(.note(noteID)) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More")
+            }
+            .font(.caption)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+
+            Divider()
+
+            NoteEditor(noteID: noteID, autoFocus: state.focusNoteID == noteID || state.focusMode) {
+                // Esc in the editor leaves focus mode.
+                guard state.focusMode else { return false }
+                withAnimation(.easeInOut(duration: 0.2)) { state.focusMode = false }
+                return true
+            }
+            // In focus mode, keep lines a comfortable reading length.
+            .frame(maxWidth: state.focusMode ? 720 : .infinity)
+            .frame(maxWidth: .infinity)
+        }
+        .id(noteID)
+        .onDisappear { if state.focusNoteID == noteID { state.focusNoteID = nil } }
+    }
+
+    private func close() {
+        state.openNoteID = nil
+        state.focusNewTodo += 1
+    }
+}
+
+/// The list, plus the open note beside it (wide window) or instead of it (narrow window).
+/// Focus mode shows only the note. The Bin has its own view.
+struct MainArea: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var state: AppState
+
+    static let wideEnough: CGFloat = 560
+
+    var body: some View {
+        GeometryReader { geo in
+            let openID = state.openNoteID.flatMap { id in store.notes.contains { $0.id == id } ? id : nil }
+            if state.filter == .bin {
+                BinView()
+            } else if let openID {
+                if state.focusMode {
+                    NoteDetailView(noteID: openID, compact: false)
+                } else if geo.size.width >= Self.wideEnough {
+                    // The list's width is the person's choice, as long as the note keeps enough room.
+                    let maxList = max(AppState.minListWidth, geo.size.width - AppState.minNoteWidth)
+                    HStack(spacing: 0) {
+                        ItemListView()
+                            .frame(width: min(max(state.listWidth, AppState.minListWidth), maxList))
+                        ResizeHandle(width: $state.listWidth,
+                                     range: AppState.minListWidth...maxList,
+                                     standardWidth: AppState.defaultListWidth,
+                                     help: "Drag to resize the list. Double-click for the standard width.")
+                        NoteDetailView(noteID: openID, compact: false)
+                    }
+                } else {
+                    NoteDetailView(noteID: openID, compact: true)
+                }
+            } else {
+                ItemListView()
+            }
+        }
+    }
+}

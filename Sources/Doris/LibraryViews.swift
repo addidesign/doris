@@ -1,0 +1,757 @@
+import SwiftUI
+
+// MARK: - Sidebar
+
+/// Folders, labels and the Bin.
+struct LibrarySidebar: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var state: AppState
+
+    @AppStorage("foldersExpanded") private var foldersExpanded = true
+    @AppStorage("labelsExpanded") private var labelsExpanded = true
+
+    @State private var deletingFolder: Folder?
+    @State private var deletingTag: Tag?
+
+    /// What's highlighted: the open note if there is one, otherwise the folder or label.
+    private var selection: Binding<SidebarSelection?> {
+        Binding(
+            get: { state.openNoteID.map(SidebarSelection.note) ?? .filter(state.filter) },
+            set: { new in
+                guard let new else { return }
+                switch new {
+                case .filter(let filter):
+                    state.openNoteID = nil
+                    state.filter = filter
+                case .note(let id):
+                    reveal(folderID: store.notes.first { $0.id == id }?.folderID)
+                    state.openNoteID = id
+                case .todo(let id):
+                    reveal(folderID: store.todos.first { $0.id == id }?.folderID)
+                    state.openNoteID = nil
+                    state.revealTodoID = id
+                }
+            }
+        )
+    }
+
+    /// Switch to the item's folder unless the current view already shows it.
+    private func reveal(folderID: UUID?) {
+        let inView: Bool
+        switch state.filter {
+        case .all: inView = true
+        case .unfiled: inView = folderID == nil
+        case .folder(let id): inView = folderID.map { store.folderAndDescendants(id).contains($0) } ?? false
+        case .tag, .bin: inView = false
+        }
+        if !inView { state.filter = folderID.map(Filter.folder) ?? .unfiled }
+        if state.kindFilter != .all { state.kindFilter = .all }
+        state.search = ""
+    }
+
+    var body: some View {
+        List(selection: selection) {
+            row("All", symbol: "tray.full", filter: .all)
+            folderOrInbox(nil)
+
+            Section {
+                if foldersExpanded {
+                    if store.folders.isEmpty {
+                        Text("No folders yet")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    folderRows(parentID: nil)
+                }
+            } header: {
+                sectionHeader("Folders", expanded: $foldersExpanded, help: "New folder") {
+                    state.editRequest = .newFolder(parentID: nil, moving: nil)
+                }
+            }
+
+            Section {
+                if labelsExpanded {
+                    if store.tags.isEmpty {
+                        Text("No labels yet")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                ForEach(labelsExpanded ? store.sortedTags : []) { tag in
+                    row(tag.name, symbol: "tag.fill", color: tag.color.color, filter: .tag(tag.id))
+                        .contextMenu {
+                            Button("Edit Label…") { state.editRequest = .editTag(tag.id) }
+                            Divider()
+                            Button("Delete Label…", role: .destructive) { deletingTag = tag }
+                        }
+                }
+            } header: {
+                sectionHeader("Labels", expanded: $labelsExpanded, help: "New label") {
+                    state.editRequest = .newTag(applyTo: nil)
+                }
+            }
+
+            Section {
+                row("Bin", symbol: "trash", color: .secondary, filter: .bin)
+                    .contextMenu {
+                        Button("Empty Bin…", role: .destructive) {
+                            state.pendingDelete = .emptyBin(count: store.binCount)
+                        }
+                        .disabled(store.binCount == 0)
+                    }
+            }
+        }
+        .listStyle(.sidebar)
+        .alert("Delete folder “\(deletingFolder?.name ?? "")”?",
+               isPresented: isPresent($deletingFolder), presenting: deletingFolder) { folder in
+            Button("Delete", role: .destructive) { deleteFolder(folder) }
+            Button("Cancel", role: .cancel) {}
+        } message: { folder in
+            Text("Its to-dos, notes and subfolders won't be deleted. They move to \(store.folderPath(folder.parentID)).")
+        }
+        .alert("Delete label “\(deletingTag?.name ?? "")”?",
+               isPresented: isPresent($deletingTag), presenting: deletingTag) { tag in
+            Button("Delete", role: .destructive) {
+                if state.filter == .tag(tag.id) { state.filter = .all }
+                store.deleteTag(tag.id)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The label is removed from every to-do and note. The items themselves are kept.")
+        }
+    }
+
+    /// The folder tree. Each folder's open/closed state is saved in AppState,
+    /// so it survives collapsing the sidebar and restarting the app.
+    private func folderRows(parentID: UUID?) -> AnyView {
+        AnyView(ForEach(store.childFolders(of: parentID)) { folder in
+            folderOrInbox(folder)
+        })
+    }
+
+    /// A folder (or the Inbox, for nil) that opens to show its subfolders, then its to-dos and notes.
+    private func folderOrInbox(_ folder: Folder?) -> AnyView {
+        let folderID = folder?.id
+        let label = row(folder?.name ?? Store.inboxName, symbol: folder == nil ? "tray" : "folder",
+                        filter: folderID.map(Filter.folder) ?? .unfiled)
+            .contextMenu { folderMenu(folder) }
+        let subfolders = folder == nil ? [] : store.childFolders(of: folderID)
+        let files = store.files(inFolder: folderID, showing: state.kindFilter)
+        if subfolders.isEmpty && files.isEmpty { return AnyView(label) }
+        return AnyView(
+            DisclosureGroup(isExpanded: state.isExpanded(folderID ?? AppState.inboxKey)) {
+                if let folderID { folderRows(parentID: folderID) }
+                ForEach(files) { entry in
+                    SidebarFileRow(entry: entry)
+                }
+            } label: {
+                label
+            }
+        )
+    }
+
+    private func row(_ title: String, symbol: String, color: Color? = nil, filter: Filter) -> some View {
+        let count = filter == .bin ? store.binCount : store.count(filter, showing: state.kindFilter)
+        return HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .foregroundStyle(color ?? Color.accentColor)
+                .frame(width: 16)
+            Text(title).lineLimit(1)
+            Spacer(minLength: 4)
+            if count > 0 {
+                Text("\(count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .tag(SidebarSelection.filter(filter))
+    }
+
+    private func sectionHeader(_ title: String, expanded: Binding<Bool>, help: String,
+                               add: @escaping () -> Void) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { expanded.wrappedValue.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
+                    Text(title)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(expanded.wrappedValue ? "Collapse \(title.lowercased())" : "Expand \(title.lowercased())")
+            Spacer()
+            Button(action: add) {
+                Image(systemName: "plus")
+            }
+            .buttonStyle(.borderless)
+            .help(help)
+        }
+    }
+
+    /// Right-click menu for a folder, or the Inbox when nil.
+    @ViewBuilder
+    private func folderMenu(_ folder: Folder?) -> some View {
+        Button("New To-Do") {
+            state.collapsedFolders.remove(folder?.id ?? AppState.inboxKey)
+            store.startTodo(inFolder: folder?.id, state: state)
+        }
+        Button("New Note") {
+            state.collapsedFolders.remove(folder?.id ?? AppState.inboxKey)
+            store.startNote(inFolder: folder?.id, state: state)
+        }
+        if let folder {
+            Divider()
+            folderOnlyMenu(folder)
+        }
+    }
+
+    @ViewBuilder
+    private func folderOnlyMenu(_ folder: Folder) -> some View {
+        Button("New Subfolder…") {
+            state.collapsedFolders.remove(folder.id)
+            state.editRequest = .newFolder(parentID: folder.id, moving: nil)
+        }
+        Button("Rename…") { state.editRequest = .renameFolder(folder.id) }
+        Menu("Move To") {
+            Button(folder.parentID == nil ? "✓ Top Level" : "Top Level") { store.moveFolder(folder.id, into: nil) }
+            Divider()
+            ForEach(store.flattenedFolders(), id: \.folder.id) { entry in
+                if store.canMoveFolder(folder.id, into: entry.folder.id) {
+                    Button(indent(entry.depth) + entry.folder.name) {
+                        store.moveFolder(folder.id, into: entry.folder.id)
+                    }
+                }
+            }
+        }
+        Divider()
+        Button("Delete Folder…", role: .destructive) { deletingFolder = folder }
+    }
+
+    private func deleteFolder(_ folder: Folder) {
+        if state.filter == .folder(folder.id) {
+            state.filter = folder.parentID.map(Filter.folder) ?? .all
+        }
+        store.deleteFolder(folder.id)
+    }
+
+    private func isPresent<T>(_ value: Binding<T?>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    }
+}
+
+/// The sidebar when collapsed: a slim strip of icons. Hover for names.
+struct SidebarRail: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var state: AppState
+
+    static let width: CGFloat = 44
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 4) {
+                    item("All", symbol: "tray.full", filter: .all)
+                    item(Store.inboxName, symbol: "tray", filter: .unfiled)
+                    if !store.folders.isEmpty {
+                        Divider().padding(.horizontal, 8).padding(.vertical, 2)
+                        ForEach(store.flattenedFolders(), id: \.folder.id) { entry in
+                            item(store.folderPath(entry.folder.id), symbol: "folder.fill",
+                                 filter: .folder(entry.folder.id), initial: entry.folder.name)
+                        }
+                    }
+                    if !store.tags.isEmpty {
+                        Divider().padding(.horizontal, 8).padding(.vertical, 2)
+                        ForEach(store.sortedTags) { tag in
+                            item(tag.name, symbol: "tag.fill", filter: .tag(tag.id), color: tag.color.color)
+                        }
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+            Divider()
+            item("Bin", symbol: "trash", filter: .bin, color: .secondary)
+                .padding(.vertical, 6)
+        }
+        .frame(width: Self.width)
+        .background(.background.opacity(0.4))
+    }
+
+    /// One icon. Folders show their first letter so they can be told apart.
+    private func item(_ name: String, symbol: String, filter: Filter, color: Color? = nil,
+                      initial: String? = nil) -> some View {
+        let selected = state.filter == filter
+        return Button {
+            state.filter = filter
+        } label: {
+            ZStack {
+                Image(systemName: symbol)
+                    .font(.system(size: 15))
+                    .foregroundStyle(color ?? Color.accentColor)
+                if let letter = initial?.first {
+                    Text(String(letter).uppercased())
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.white)
+                        .offset(y: 1)
+                }
+            }
+            .frame(width: 32, height: 28)
+            .background(selected ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(name)
+    }
+}
+
+func indent(_ depth: Int) -> String {
+    String(repeating: "\u{2003}", count: depth)
+}
+
+// MARK: - Menus for one item
+
+/// "Move to folder" choices for a to-do or note, shown with a checkmark on the current one.
+struct FolderMenuItems: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var state: AppState
+    let ref: ItemRef
+
+    var body: some View {
+        let current = store.folderID(of: ref)
+        Picker("Folder", selection: Binding(get: { current }, set: { store.setFolder(ref, to: $0) })) {
+            Label(Store.inboxName, systemImage: "tray").tag(UUID?.none)
+            ForEach(store.flattenedFolders(), id: \.folder.id) { entry in
+                Text(indent(entry.depth) + entry.folder.name).tag(UUID?.some(entry.folder.id))
+            }
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
+        Divider()
+        Button("New Folder…") { state.editRequest = .newFolder(parentID: nil, moving: ref) }
+    }
+}
+
+/// Label on/off choices for a to-do or note.
+struct LabelMenuItems: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var state: AppState
+    let ref: ItemRef
+
+    var body: some View {
+        let selected = store.tagIDs(of: ref)
+        ForEach(store.sortedTags) { tag in
+            Toggle(tag.name, isOn: Binding(
+                get: { selected.contains(tag.id) },
+                set: { _ in store.toggleTag(ref, tag.id) }
+            ))
+        }
+        if !store.tags.isEmpty { Divider() }
+        Button("New Label…") { state.editRequest = .newTag(applyTo: ref) }
+    }
+}
+
+/// The folder and label submenus used in right-click menus.
+struct OrganizeMenus: View {
+    let ref: ItemRef
+
+    var body: some View {
+        Menu {
+            FolderMenuItems(ref: ref)
+        } label: {
+            Label("Move to Folder", systemImage: "folder")
+        }
+        Menu {
+            LabelMenuItems(ref: ref)
+        } label: {
+            Label("Labels", systemImage: "tag")
+        }
+    }
+}
+
+// MARK: - Small pieces
+
+struct TagChip: View {
+    let tag: Tag
+
+    var body: some View {
+        Text(tag.name)
+            .font(.system(size: 10, weight: .medium))
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .foregroundStyle(tag.color.color)
+            .background(tag.color.color.opacity(0.15), in: Capsule())
+    }
+}
+
+struct TagChips: View {
+    @EnvironmentObject var store: Store
+    let ids: [UUID]
+
+    var body: some View {
+        let tags = store.tags(for: ids)
+        if !tags.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(tags) { TagChip(tag: $0) }
+            }
+        }
+    }
+}
+
+struct SectionHeader<T: Identifiable>: View {
+    let section: ItemSection<T>
+
+    var body: some View {
+        Label {
+            Text(section.title).lineLimit(1)
+        } icon: {
+            Image(systemName: section.symbol)
+                .foregroundStyle(section.color ?? .secondary)
+        }
+    }
+}
+
+// MARK: - Name sheet
+
+struct EditSheet: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    let request: EditRequest
+
+    @State private var name = ""
+    @State private var color: TagColor = .blue
+    @FocusState private var nameFocused: Bool
+
+    private var isTag: Bool {
+        switch request {
+        case .newTag, .editTag: return true
+        default: return false
+        }
+    }
+
+    private var heading: String {
+        switch request {
+        case .newFolder(let parent, _):
+            return parent.map { "New Folder in “\(store.folder($0)?.name ?? "")”" } ?? "New Folder"
+        case .renameFolder: return "Rename Folder"
+        case .newTag: return "New Label"
+        case .editTag: return "Edit Label"
+        }
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(heading).font(.headline)
+
+            TextField(isTag ? "Label name" : "Folder name", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .focused($nameFocused)
+                .onSubmit(save)
+
+            if isTag {
+                HStack(spacing: 8) {
+                    ForEach(TagColor.allCases, id: \.self) { option in
+                        Circle()
+                            .fill(option.color)
+                            .frame(width: 18, height: 18)
+                            .overlay(
+                                Circle().strokeBorder(Color.primary.opacity(option == color ? 0.8 : 0), lineWidth: 2)
+                                    .padding(-3)
+                            )
+                            .onTapGesture { color = option }
+                            .help(option.rawValue.capitalized)
+                    }
+                }
+                .padding(.leading, 3)
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmed.isEmpty)
+            }
+        }
+        .padding(18)
+        .frame(width: 300)
+        .onAppear {
+            switch request {
+            case .renameFolder(let id): name = store.folder(id)?.name ?? ""
+            case .editTag(let id):
+                name = store.tag(id)?.name ?? ""
+                color = store.tag(id)?.color ?? .blue
+            case .newTag:
+                // Pick a color not used yet, so new labels look different.
+                let used = Set(store.tags.map(\.color))
+                color = TagColor.allCases.first { !used.contains($0) } ?? .blue
+            default: break
+            }
+            DispatchQueue.main.async { nameFocused = true }
+        }
+    }
+
+    private func save() {
+        guard !trimmed.isEmpty else { return }
+        switch request {
+        case .newFolder(let parent, let moving):
+            let id = store.addFolder(trimmed, parentID: parent)
+            if let moving {
+                store.setFolder(moving, to: id)
+            } else {
+                state.filter = .folder(id)
+            }
+        case .renameFolder(let id):
+            store.renameFolder(id, to: trimmed)
+        case .newTag(let applyTo):
+            let id = store.addTag(trimmed, color: color)
+            if let applyTo { store.toggleTag(applyTo, id) }
+        case .editTag(let id):
+            store.updateTag(id, name: trimmed, color: color)
+        }
+        dismiss()
+    }
+}
+
+// MARK: - Resizing
+
+/// A draggable column edge with a wide grab area and a visible grip.
+/// Drag to resize; double-click for the standard width. Optionally collapses when dragged very narrow.
+struct ResizeHandle: View {
+    @Binding var width: CGFloat
+    let range: ClosedRange<CGFloat>
+    let standardWidth: CGFloat
+    var collapseBelow: CGFloat? = nil
+    var onCollapse: (() -> Void)? = nil
+    var help = "Drag to resize. Double-click for the standard width."
+
+    /// How wide the grab area is. It extends over both neighbouring columns.
+    static let grabWidth: CGFloat = 16
+
+    @State private var startWidth: CGFloat?
+    @State private var hovering = false
+
+    private var active: Bool { hovering || startWidth != nil }
+
+    var body: some View {
+        Rectangle()
+            .fill(active ? Color.accentColor.opacity(0.6) : Color(nsColor: .separatorColor))
+            .frame(width: active ? 2 : 1)
+            .frame(width: 1)
+            .overlay(grip)
+            .overlay(
+                ResizeGrabArea(
+                    help: help,
+                    onHover: { hovering = $0 },
+                    onDrag: dragChanged,
+                    onDragEnd: { startWidth = nil },
+                    onDoubleClick: {
+                        withAnimation(.easeInOut(duration: 0.15)) { width = clamp(standardWidth) }
+                    }
+                )
+                .frame(width: Self.grabWidth)
+            )
+            .zIndex(1)
+            .onDisappear {
+                hovering = false
+                startWidth = nil
+            }
+    }
+
+    /// A pill with three dots in the middle of the edge, so it's clear it can be dragged.
+    private var grip: some View {
+        VStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { _ in
+                Circle().frame(width: 3, height: 3)
+            }
+        }
+        .foregroundStyle(active ? Color.white : Color.secondary)
+        .frame(width: 8, height: 30)
+        .background(
+            Capsule().fill(active ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            Capsule().strokeBorder(active ? Color.clear : Color(nsColor: .separatorColor), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(active ? 0.2 : 0.08), radius: 2, y: 1)
+        .scaleEffect(active ? 1.1 : 1)
+        .animation(.easeOut(duration: 0.12), value: active)
+        .allowsHitTesting(false)
+    }
+
+    /// Returns false when the drag collapsed the column, which ends the drag.
+    private func dragChanged(_ translation: CGFloat) -> Bool {
+        let start = startWidth ?? width
+        startWidth = start
+        let proposed = start + translation
+        if let collapseBelow, proposed < collapseBelow, let onCollapse {
+            startWidth = nil
+            onCollapse()
+            return false
+        }
+        width = clamp(proposed)
+        return true
+    }
+
+    private func clamp(_ value: CGFloat) -> CGFloat {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+}
+
+/// The grab area of a ResizeHandle, done in AppKit so it owns the cursor: it shows the
+/// left-right resize arrows on hover and through the whole drag, even over a text editor.
+private struct ResizeGrabArea: NSViewRepresentable {
+    let help: String
+    let onHover: (Bool) -> Void
+    let onDrag: (CGFloat) -> Bool
+    let onDragEnd: () -> Void
+    let onDoubleClick: () -> Void
+
+    func makeNSView(context: Context) -> GrabView {
+        let view = GrabView()
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ view: GrabView, context: Context) { update(view) }
+
+    private func update(_ view: GrabView) {
+        view.toolTip = help
+        view.onHover = onHover
+        view.onDrag = onDrag
+        view.onDragEnd = onDragEnd
+        view.onDoubleClick = onDoubleClick
+    }
+
+    final class GrabView: NSView {
+        var onHover: (Bool) -> Void = { _ in }
+        var onDrag: (CGFloat) -> Bool = { _ in true }
+        var onDragEnd: () -> Void = {}
+        var onDoubleClick: () -> Void = {}
+
+        private var dragStartX: CGFloat?
+        private var trackingArea: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingArea { removeTrackingArea(trackingArea) }
+            let area = NSTrackingArea(rect: .zero,
+                                      options: [.mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeLeftRight)
+        }
+
+        override func cursorUpdate(with event: NSEvent) {
+            NSCursor.resizeLeftRight.set()
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            NSCursor.resizeLeftRight.set()
+            onHover(true)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            onHover(false)
+        }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                dragStartX = nil
+                onDoubleClick()
+                return
+            }
+            dragStartX = event.locationInWindow.x
+            NSCursor.resizeLeftRight.set()
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let start = dragStartX else { return }
+            NSCursor.resizeLeftRight.set()
+            if !onDrag(event.locationInWindow.x - start) {
+                dragStartX = nil
+            }
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if dragStartX != nil {
+                dragStartX = nil
+                onDragEnd()
+            }
+            // The pointer may have left the handle during the drag.
+            if let window, !bounds.contains(convert(event.locationInWindow, from: nil)) {
+                onHover(false)
+                window.invalidateCursorRects(for: self)
+            }
+        }
+    }
+}
+
+// MARK: - Files in the sidebar
+
+enum SidebarSelection: Hashable {
+    case filter(Filter)
+    case note(UUID)
+    case todo(UUID)
+}
+
+/// A to-do or note listed under its folder in the sidebar.
+struct SidebarFileRow: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var state: AppState
+    let entry: Entry
+
+    var body: some View {
+        switch entry {
+        case .todo(let todo):
+            HStack(spacing: 5) {
+                Button {
+                    withAnimation { store.toggle(todo.id) }
+                } label: {
+                    Image(systemName: "circle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 14)
+                }
+                .buttonStyle(.plain)
+                .help("Mark as done")
+                Text(todo.title.isEmpty ? "New to-do" : todo.title)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .foregroundStyle(todo.title.isEmpty ? .tertiary : .primary)
+            }
+            .tag(SidebarSelection.todo(todo.id))
+            .contextMenu { TodoMenuItems(todo: todo) }
+            .help(todo.title)
+
+        case .note(let note):
+            HStack(spacing: 5) {
+                Image(systemName: "note.text")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.orange)
+                    .frame(width: 14)
+                Text(note.title)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+            }
+            .tag(SidebarSelection.note(note.id))
+            .contextMenu { NoteMenuItems(note: note) }
+            .help(note.title)
+        }
+    }
+}

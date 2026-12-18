@@ -1,0 +1,88 @@
+# Doris
+
+Doris is a small native macOS app for to-dos and notes that stays open next to your work.
+
+## Build and install
+
+```bash
+./build.sh            # builds "build/Doris.app"
+./build.sh --install  # also copies it to /Applications and opens it
+```
+
+Needs macOS 13 or later and the Xcode Command Line Tools (`xcode-select --install`).
+
+## Staying open
+
+- The window floats above other apps. The pin button (or ⇧⌘T) turns this on and off.
+- The window shows on every Space and next to full-screen apps.
+- Closing the window (⌘W) only hides it. The app keeps running in the menu bar (checklist icon).
+- **⌃⌥T** shows or hides the window from any app.
+- Use the menu bar icon to turn on **Launch at Login** (install to /Applications first) or hide the Dock icon.
+
+## Folders and labels
+
+There are no separate to-do and note sections: any folder can hold both. The sidebar lists **folders**, **labels** and the **Bin**.
+
+- The button at the top left (or ⌃⌘S) collapses the sidebar to a slim strip of icons; hover an icon to see its name. The Folders and Labels headings fold up too.
+- Drag the grip (the pill with three dots) on the sidebar's edge to resize it. Double-click it for the standard width; drag it very narrow to collapse the sidebar. When a note is open beside the list, the list's edge has the same grip. Doris remembers both widths and which folders you've opened or closed.
+
+- Folders (and the Inbox) open in the sidebar to show their subfolders, then their open to-dos and notes. Click a note to open it, or a to-do to jump to it in the list; click a to-do's circle to tick it off.
+- Right-click a folder or the Inbox for **New To-Do** and **New Note** (plus subfolder, rename, move and delete for folders).
+- Add to-dos right in the list: click **+ Add to-do** at the end of a section, or press **Return** on a to-do to start a new one below it. Return on an empty to-do stops; a to-do left empty disappears.
+- Drag to-dos to reorder them (grab the ≡ handle that appears on hover), or right-click → **Move Up** / **Move Down**.
+- In the box at the top, press **Return** to add a to-do, or **⌘Return** to make a note with that title. The pencil button (or ⇧⌘N) starts an empty note.
+- Click a note to open it. In a wide window it opens beside the list; in a narrow one it replaces the list, with a Back button (⌘[).
+- The filter button at the top right can show **only to-dos** or **only notes**, and changes how the list is grouped.
+- The expand button on an open note (or ⇧⌘F) switches to **focus mode**: just the note, in a centered column. Press Esc or the button again to leave.
+- Right-click a to-do to **Turn into Note**, or a note to **Turn into To-Do**. A note's first line becomes the to-do; any other text stays behind as a note, so nothing is lost.
+
+- **Folders** can contain subfolders. Click **+** next to Folders to add one. Right-click a folder to add a subfolder, rename it, move it or delete it. Deleting a folder keeps its contents: they move up to the parent folder, or to the Inbox.
+- **Labels** have colors, and an item can have several. Click **+** next to Labels to add one.
+- Click a folder or label in the sidebar to show only those items. New to-dos and notes go into the selected folder, or get the selected label.
+- Lists are split into sections by folder. Use the split button to group by label instead, or not at all.
+- To change an item's folder or labels, right-click it. You can also use the ••• button on a to-do, or the bar above the note editor.
+
+## Deleting and the Bin
+
+Deleting a to-do or note always asks first, then moves it to the **Bin** (bottom of the sidebar, or ⇧⌘B). In the Bin you can **restore** an item, which puts it back in its folder or the Inbox if that folder is gone, or **delete it forever**. Deleting forever and **Empty Bin** ask again, because they can't be undone. Nothing is removed from the Bin automatically.
+
+## Slash commands in notes
+
+Type `/` in a note to open the command menu. Keep typing to filter it, use ↑ ↓ to choose, Return to run, Esc to close.
+
+| Command | What it does |
+|---|---|
+| `/todo` | Makes the current line a to-do, in the note's folder and with its labels |
+| `/checkbox` | ☐ checkbox line (click the box to tick it) |
+| `/h1` `/h2` `/h3` | Headings |
+| `/bullet` `/numbered` | Lists (Return continues the list, Return on an empty item ends it) |
+| `/quote` | Quote |
+| `/text` | Back to plain text |
+| `/divider` | A line across the note |
+| `/code` | Code block |
+| `/date` `/time` `/datetime` | Insert today's date or the time |
+| `/` + a label name | Add or remove that label on the note |
+| `/` + a folder name | Move the note to that folder |
+
+A command also works mid-line after a space, e.g. `Call the bank /todo`. Notes are saved as plain text with Markdown-style markers (`# `, `- `, `> `), so nothing is locked in.
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| ⌃⌥T | Show or hide the window (works in any app) |
+| ⌘N | New to-do |
+| ⇧⌘N | New note |
+| ⌘↩ | In the add box: add as a note instead of a to-do |
+| ⌘[ | Close the open note |
+| ⇧⌘F | Focus mode for the open note (Esc to leave) |
+| ⇧⌘B | Open the Bin |
+| ⌃⌘S | Collapse / expand the sidebar |
+| ⌘1 / ⌘2 / ⌘3 | Show to-dos and notes / only to-dos / only notes |
+| ⇧⌘T | Turn Always on Top on or off |
+| ⌘W | Hide the window |
+
+## Data
+
+Everything saves automatically to `~/Library/Application Support/Doris/data.json`.
+Data from before the app was renamed stays in `~/Library/Application Support/TodoYeah/` as a backup.

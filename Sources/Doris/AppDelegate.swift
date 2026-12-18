@@ -1,0 +1,296 @@
+import AppKit
+import Carbon
+import Combine
+import ServiceManagement
+import SwiftUI
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    let store = Store()
+    let state = AppState()
+
+    private var window: NSWindow!
+    private var statusItem: NSStatusItem!
+    private var hotKey: HotKey?
+    private var cancellables = Set<AnyCancellable>()
+    /// True while the window is wider than the user made it, to fit the sidebar.
+    private var widenedForSidebar = false
+
+    static let hotKeyDescription = "⌃⌥T"
+
+    // MARK: Lifecycle
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMainMenu()
+        buildWindow()
+        buildStatusItem()
+
+        hotKey = HotKey(keyCode: kVK_ANSI_T, modifiers: controlKey | optionKey) { [weak self] in
+            self?.toggleWindow()
+        }
+
+        state.$alwaysOnTop
+            .sink { [weak self] onTop in self?.window.level = onTop ? .floating : .normal }
+            .store(in: &cancellables)
+
+        state.$showSidebar
+            .removeDuplicates()
+            .sink { [weak self] show in self?.fitWindowToSidebar(show) }
+            .store(in: &cancellables)
+
+        state.$showDockIcon
+            .removeDuplicates()
+            .sink { [weak self] show in
+                NSApp.setActivationPolicy(show ? .regular : .accessory)
+                // Changing the policy can push the window back; bring it forward again.
+                DispatchQueue.main.async { self?.showWindow() }
+            }
+            .store(in: &cancellables)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        store.saveNow()
+    }
+
+    // MARK: Window
+
+    private func buildWindow() {
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 560),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Doris"
+        window.minSize = NSSize(width: 300, height: 320)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.contentView = NSHostingView(
+            rootView: ContentView()
+                .environmentObject(store)
+                .environmentObject(state)
+        )
+        window.center()
+        window.setFrameAutosaveName("DorisMainWindow")
+    }
+
+    /// Closing the window only hides it; the app keeps running in the menu bar.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender.orderOut(nil)
+        return false
+    }
+
+    /// Showing the sidebar in a narrow window widens it to the left, so the list stays where it was.
+    private func fitWindowToSidebar(_ show: Bool) {
+        let extra = state.sidebarWidth - SidebarRail.width
+        var frame = window.frame
+        if show, frame.width < 560 {
+            frame.size.width += extra
+            frame.origin.x -= extra
+            if let screen = window.screen?.visibleFrame, frame.minX < screen.minX {
+                frame.origin.x = screen.minX
+            }
+            widenedForSidebar = true
+        } else if !show, widenedForSidebar, frame.width - extra >= window.minSize.width {
+            frame.size.width -= extra
+            frame.origin.x += extra
+            widenedForSidebar = false
+        } else {
+            return
+        }
+        window.setFrame(frame, display: true, animate: window.isVisible)
+    }
+
+    @objc func showWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func toggleWindow() {
+        if window.isVisible && window.isKeyWindow && NSApp.isActive {
+            window.orderOut(nil)
+        } else {
+            showWindow()
+            if state.openNoteID == nil { state.focusNewTodo += 1 }
+        }
+    }
+
+    // MARK: Menu bar icon
+
+    private func buildStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem.button {
+            button.image = Self.menuBarImage()
+        }
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+    }
+
+    /// Rebuilt each time it opens so the checkmarks are current.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu == statusItem.menu else { return }
+        menu.removeAllItems()
+
+        let show = NSMenuItem(title: "Show / Hide Doris  (\(Self.hotKeyDescription))", action: #selector(toggleWindow), keyEquivalent: "")
+        show.target = self
+        menu.addItem(show)
+        menu.addItem(.separator())
+
+        addToggle(to: menu, title: "Always on Top", on: state.alwaysOnTop, action: #selector(toggleAlwaysOnTop))
+        addToggle(to: menu, title: "Show in Dock", on: state.showDockIcon, action: #selector(toggleDockIcon))
+        addToggle(to: menu, title: "Launch at Login", on: SMAppService.mainApp.status == .enabled, action: #selector(toggleLaunchAtLogin))
+
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit Doris", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+    }
+
+    private func addToggle(to menu: NSMenu, title: String, on: Bool, action: Selector) {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.state = on ? .on : .off
+        menu.addItem(item)
+    }
+
+    /// The app icon's "D" with a checkmark, as a monochrome menu bar image.
+    static func menuBarImage() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            let radius: CGFloat = 6.5
+            let letter = NSBezierPath()
+            letter.move(to: NSPoint(x: 3, y: 2.5))
+            letter.line(to: NSPoint(x: 3, y: 15.5))
+            letter.line(to: NSPoint(x: 15 - radius, y: 15.5))
+            letter.appendArc(withCenter: NSPoint(x: 15 - radius, y: 9), radius: radius,
+                             startAngle: 90, endAngle: -90, clockwise: true)
+            letter.close()
+            letter.lineWidth = 1.9
+            letter.lineJoinStyle = .round
+
+            let check = NSBezierPath()
+            check.move(to: NSPoint(x: 5.9, y: 9.3))
+            check.line(to: NSPoint(x: 7.9, y: 7.2))
+            check.line(to: NSPoint(x: 11.3, y: 11.2))
+            check.lineWidth = 1.7
+            check.lineCapStyle = .round
+            check.lineJoinStyle = .round
+
+            NSColor.black.setStroke()
+            letter.stroke()
+            check.stroke()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Doris"
+        return image
+    }
+
+    @objc func toggleAlwaysOnTop() { state.alwaysOnTop.toggle() }
+    @objc func toggleDockIcon() { state.showDockIcon.toggle() }
+
+    @objc func toggleLaunchAtLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+        } catch {
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert(error: error)
+            alert.informativeText = "Launch at Login works best when the app is in your Applications folder. (\(error.localizedDescription))"
+            alert.runModal()
+        }
+    }
+
+    // MARK: Main menu (also makes ⌘C / ⌘V / ⌘Z etc. work in text fields)
+
+    @objc func newTodo() {
+        showWindow()
+        if state.filter == .bin { state.filter = .all }
+        state.openNoteID = nil
+        if state.kindFilter == .notes { state.kindFilter = .all }
+        state.focusNewTodo += 1
+    }
+
+    @objc func newNote() {
+        showWindow()
+        if state.filter == .bin { state.filter = .all }
+        store.createNote(in: state)
+    }
+
+    @objc func toggleFocusMode() {
+        guard state.openNoteID != nil else { NSSound.beep(); return }
+        state.focusMode.toggle()
+    }
+
+    @objc func showBin() { state.filter = .bin; state.openNoteID = nil; showWindow() }
+
+    @objc func showEverything() { state.kindFilter = .all; showWindow() }
+    @objc func showOnlyTodos() { state.kindFilter = .todos; showWindow() }
+    @objc func showOnlyNotes() { state.kindFilter = .notes; showWindow() }
+    @objc func toggleSidebar() { state.showSidebar.toggle() }
+
+    private func buildMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenu = submenu(in: mainMenu, title: "Doris")
+        appMenu.addItem(withTitle: "About Doris", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Doris", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Quit Doris", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let fileMenu = submenu(in: mainMenu, title: "File")
+        fileMenu.addItem(item("New To-Do", #selector(newTodo), "n"))
+        fileMenu.addItem(item("New Note", #selector(newNote), "n", [.command, .shift]))
+        fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+
+        let editMenu = submenu(in: mainMenu, title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let viewMenu = submenu(in: mainMenu, title: "View")
+        viewMenu.addItem(item("Show To-Dos and Notes", #selector(showEverything), "1"))
+        viewMenu.addItem(item("Show Only To-Dos", #selector(showOnlyTodos), "2"))
+        viewMenu.addItem(item("Show Only Notes", #selector(showOnlyNotes), "3"))
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(item("Collapse / Expand Sidebar", #selector(toggleSidebar), "s", [.command, .control]))
+        viewMenu.addItem(item("Focus on Note", #selector(toggleFocusMode), "f", [.command, .shift]))
+        viewMenu.addItem(item("Bin", #selector(showBin), "b", [.command, .shift]))
+        viewMenu.addItem(item("Toggle Always on Top", #selector(toggleAlwaysOnTop), "t", [.command, .shift]))
+
+        let windowMenu = submenu(in: mainMenu, title: "Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        NSApp.windowsMenu = windowMenu
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    private func submenu(in menu: NSMenu, title: String) -> NSMenu {
+        let holder = NSMenuItem()
+        menu.addItem(holder)
+        let sub = NSMenu(title: title)
+        holder.submenu = sub
+        return sub
+    }
+
+    private func item(_ title: String, _ action: Selector, _ key: String,
+                      _ modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.keyEquivalentModifierMask = modifiers
+        item.target = self
+        return item
+    }
+}

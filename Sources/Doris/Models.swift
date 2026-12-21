@@ -59,20 +59,39 @@ struct Note: Identifiable, Codable, Equatable, Filable {
     var updatedAt = Date()
     var folderID: UUID?
     var tagIDs: [UUID] = []
+    /// The title typed in the note's header. Empty: the note is named after its first line.
+    var ownTitle: String = ""
+
+    /// How many characters of the first line name a note that has no title of its own.
+    static let fallbackTitleLength = 15
 
     private var lines: [String] {
         body.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+            .filter { !$0.isEmpty && !$0.hasPrefix("![") }
     }
 
-    /// The first line, without Markdown-style markers such as "# " or "- ".
-    var title: String {
-        guard let first = lines.first else { return "New Note" }
+    var hasOwnTitle: Bool { !ownTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The first line in full, without Markdown-style markers such as "# " or "- ".
+    var firstLine: String? {
+        guard let first = lines.first else { return nil }
         let bare = first.replacingOccurrences(of: #"^(#{1,3}|>|-|☐|☑)\s+"#, with: "", options: .regularExpression)
+            // Formatting markers: **bold**, ==highlight==, ~~strike~~, `code`.
+            .replacingOccurrences(of: #"\*\*|==|~~|`"#, with: "", options: .regularExpression)
         return bare.isEmpty ? first : bare
     }
-    var preview: String { lines.dropFirst().first ?? "No additional text" }
+
+    /// The note's name: its own title, or else the first 15 characters of its first line.
+    var title: String {
+        if hasOwnTitle { return ownTitle.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let first = firstLine else { return "New Note" }
+        guard first.count > Self.fallbackTitleLength else { return first }
+        return String(first.prefix(Self.fallbackTitleLength)).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    /// A line of the text under the title (the first line, when the title came from it, is skipped).
+    var preview: String { (hasOwnTitle ? lines.first : lines.dropFirst().first) ?? "No additional text" }
 }
 
 // Files written by version 1 have no folder or label fields, so those are read as optional.
@@ -91,11 +110,15 @@ extension TodoItem {
 }
 
 extension Note {
-    private enum CodingKeys: String, CodingKey { case id, body, createdAt, updatedAt, folderID, tagIDs }
+    private enum CodingKeys: String, CodingKey {
+        case id, body, createdAt, updatedAt, folderID, tagIDs
+        case ownTitle = "title"
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        ownTitle = try c.decodeIfPresent(String.self, forKey: .ownTitle) ?? ""
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
         folderID = try c.decodeIfPresent(UUID.self, forKey: .folderID)
@@ -288,6 +311,39 @@ final class Store: ObservableObject {
             try encoder.encode(file).write(to: fileURL, options: .atomic)
         } catch {
             NSLog("Doris: save failed: \(error)")
+        }
+    }
+
+    // MARK: Images
+
+    /// Pictures in notes, one file each. Never deleted automatically, so restoring a backup
+    /// or undoing a deletion always finds its pictures.
+    var imagesURL: URL { fileURL.deletingLastPathComponent().appendingPathComponent("Images", isDirectory: true) }
+
+    /// Copies an image file into Images. Returns its new file name.
+    func saveImage(copying url: URL) -> String? {
+        let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension.lowercased()
+        let name = "\(UUID().uuidString).\(ext)"
+        do {
+            try FileManager.default.createDirectory(at: imagesURL, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: imagesURL.appendingPathComponent(name))
+            return name
+        } catch {
+            NSLog("Doris: could not copy image \(url.path): \(error)")
+            return nil
+        }
+    }
+
+    /// Saves PNG data (e.g. a pasted screenshot) into Images. Returns its file name.
+    func saveImage(png: Data) -> String? {
+        let name = "\(UUID().uuidString).png"
+        do {
+            try FileManager.default.createDirectory(at: imagesURL, withIntermediateDirectories: true)
+            try png.write(to: imagesURL.appendingPathComponent(name), options: .atomic)
+            return name
+        } catch {
+            NSLog("Doris: could not save image: \(error)")
+            return nil
         }
     }
 
@@ -617,7 +673,8 @@ final class Store: ObservableObject {
         }
         if kind != .todos {
             result += filtered(notes, by: filter)
-                .filter { query.isEmpty || $0.body.localizedCaseInsensitiveContains(query) }
+                .filter { query.isEmpty || $0.ownTitle.localizedCaseInsensitiveContains(query)
+                    || $0.body.localizedCaseInsensitiveContains(query) }
                 .sorted { $0.updatedAt > $1.updatedAt }
                 .map(Entry.note)
         }
@@ -635,26 +692,33 @@ final class Store: ObservableObject {
     @discardableResult
     func turnTodoIntoNote(_ id: UUID) -> UUID? {
         guard let todo = todos.first(where: { $0.id == id }) else { return nil }
-        let note = Note(body: todo.title, createdAt: todo.createdAt, updatedAt: Date(),
-                        folderID: todo.folderID, tagIDs: todo.tagIDs)
+        let note = Note(body: "", createdAt: todo.createdAt, updatedAt: Date(),
+                        folderID: todo.folderID, tagIDs: todo.tagIDs, ownTitle: todo.title)
         notes.insert(note, at: 0)
         todos.removeAll { $0.id == id }
         return note.id
     }
 
-    /// Replaces a note with a to-do. The first line becomes the title; any other text is
-    /// kept in a note next to it, so nothing is lost.
+    /// Replaces a note with a to-do. The note's title (or else its first line) becomes the to-do;
+    /// any other text is kept in a note next to it, so nothing is lost.
     @discardableResult
     func turnNoteIntoTodo(_ id: UUID) -> Bool {
         guard let index = notes.firstIndex(where: { $0.id == id }) else { return false }
         let note = notes[index]
-        let lines = note.body.components(separatedBy: .newlines)
-        let rest = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        addTodo(note.title, folderID: note.folderID, tagIDs: note.tagIDs)
+        let rest: String
+        if note.hasOwnTitle {
+            addTodo(note.title, folderID: note.folderID, tagIDs: note.tagIDs)
+            rest = note.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            let lines = note.body.components(separatedBy: .newlines)
+            rest = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            addTodo(note.firstLine ?? note.title, folderID: note.folderID, tagIDs: note.tagIDs)
+        }
         if rest.isEmpty {
             notes.remove(at: index)
         } else {
             notes[index].body = rest
+            notes[index].ownTitle = ""
             notes[index].updatedAt = Date()
         }
         return rest.isEmpty
@@ -715,11 +779,18 @@ final class Store: ObservableObject {
             result += todos.filter { !$0.done && $0.folderID == folderID }.map(Entry.todo)
         }
         if kind != .todos {
-            result += notes.filter { $0.folderID == folderID }
-                .sorted { $0.updatedAt > $1.updatedAt }
-                .map(Entry.note)
+            // Notes keep the order they're dragged into in the sidebar (new notes go on top).
+            result += notes.filter { $0.folderID == folderID }.map(Entry.note)
         }
         return result
+    }
+
+    /// Moves a note into another note's place, within the same folder (used while dragging in the sidebar).
+    func moveNote(_ id: UUID, to target: UUID) {
+        guard let from = notes.firstIndex(where: { $0.id == id }),
+              let to = notes.firstIndex(where: { $0.id == target }),
+              notes[from].folderID == notes[to].folderID else { return }
+        notes.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
     }
 
     func toggle(_ id: UUID) {
@@ -842,6 +913,18 @@ final class Store: ObservableObject {
         return note.id
     }
 
+
+    func noteTitleBinding(_ id: UUID) -> Binding<String> {
+        Binding(
+            get: { self.notes.first(where: { $0.id == id })?.ownTitle ?? "" },
+            set: { newValue in
+                guard let i = self.notes.firstIndex(where: { $0.id == id }),
+                      self.notes[i].ownTitle != newValue else { return }
+                self.notes[i].ownTitle = newValue
+                self.notes[i].updatedAt = Date()
+            }
+        )
+    }
 
     func bodyBinding(_ id: UUID) -> Binding<String> {
         Binding(
@@ -986,6 +1069,10 @@ final class AppState: ObservableObject {
     @Published var openNoteID: UUID? { didSet { if openNoteID == nil { focusMode = false } } }
     /// Set when a note was just created, so its editor takes the cursor.
     @Published var focusNoteID: UUID?
+    /// Bumped to move the cursor from a note's title into its text (Return in the title).
+    @Published var focusNoteBody = 0
+    /// The note being dragged in the sidebar, if any.
+    var draggingNoteID: UUID?
     @Published var search = ""
 
     /// Bumped to ask the list to focus the "add a to-do" field.

@@ -34,19 +34,7 @@ struct NoteDetailView: View {
                 .fixedSize()
                 .help("Move to another folder")
 
-                TagChips(ids: store.tagIDs(of: .note(noteID)))
-
                 Spacer(minLength: 0)
-
-                Menu {
-                    LabelMenuItems(ref: .note(noteID))
-                } label: {
-                    Image(systemName: "tag")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Labels")
 
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { state.focusMode.toggle() }
@@ -79,7 +67,12 @@ struct NoteDetailView: View {
 
             Theme.hairline.frame(height: 1)
 
-            NoteEditor(noteID: noteID, autoFocus: state.focusNoteID == noteID || state.focusMode) {
+            NoteHeader(noteID: noteID, focusTitle: focusTitle)
+                .frame(maxWidth: state.focusMode ? 720 : .infinity)
+                .frame(maxWidth: .infinity)
+
+            NoteEditor(noteID: noteID, autoFocus: (state.focusNoteID == noteID && !focusTitle) || state.focusMode,
+                       focusToken: state.focusNoteBody) {
                 // Esc in the editor leaves focus mode.
                 guard state.focusMode else { return false }
                 withAnimation(.easeInOut(duration: 0.2)) { state.focusMode = false }
@@ -92,6 +85,11 @@ struct NoteDetailView: View {
         .background(Theme.editor)
         .id(noteID)
         .onDisappear { if state.focusNoteID == noteID { state.focusNoteID = nil } }
+    }
+
+    /// A new note without a title starts in its title field; otherwise the cursor goes in the text.
+    private var focusTitle: Bool {
+        state.focusNoteID == noteID && !(store.notes.first { $0.id == noteID }?.hasOwnTitle ?? false)
     }
 
     private func close() {

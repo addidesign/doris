@@ -195,7 +195,7 @@ struct ItemListView: View {
     private func addNote() {
         let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         newTitle = ""
-        store.createNote(in: state, body: title.isEmpty ? "" : title + "\n")
+        store.createNote(in: state, title: title)
     }
 }
 
@@ -464,9 +464,9 @@ func turnIntoTodo(note: Note, store: Store, state: AppState) {
 extension Store {
     /// Makes a note where the sidebar points, opens it and puts the cursor in it.
     @discardableResult
-    func createNote(in state: AppState, body: String = "") -> UUID {
+    func createNote(in state: AppState, title: String = "") -> UUID {
         let target = defaults(for: state.filter)
-        return startNote(folderID: target.folderID, tagIDs: target.tagIDs, state: state, body: body)
+        return startNote(folderID: target.folderID, tagIDs: target.tagIDs, state: state, title: title)
     }
 
     /// Starts a new, empty to-do and puts the cursor in it. The list switches to `filter` if given,
@@ -482,10 +482,10 @@ extension Store {
     /// Makes a note, opens it and puts the cursor in it. The list moves as for `startTodo`.
     @discardableResult
     func startNote(folderID: UUID?, tagIDs: [UUID], showing filter: Filter? = nil,
-                   state: AppState, body: String = "") -> UUID {
+                   state: AppState, title: String = "") -> UUID {
         show(folderID: folderID, tagIDs: tagIDs, filter: filter, state: state)
         let id = newNote(folderID: folderID, tagIDs: tagIDs)
-        if !body.isEmpty, let i = notes.firstIndex(where: { $0.id == id }) { notes[i].body = body }
+        if !title.isEmpty, let i = notes.firstIndex(where: { $0.id == id }) { notes[i].ownTitle = title }
         if state.kindFilter == .todos { state.kindFilter = .all }
         state.focusNoteID = id
         state.openNoteID = id

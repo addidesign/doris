@@ -56,6 +56,8 @@ struct NoteEditor: View {
     @EnvironmentObject var store: Store
     let noteID: UUID
     let autoFocus: Bool
+    /// When this changes, the cursor moves into the text (e.g. Return in the title).
+    var focusToken = 0
     /// Called for Esc when the command menu is closed. Return true if handled.
     var onEscape: () -> Bool = { false }
 
@@ -65,7 +67,7 @@ struct NoteEditor: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 NoteTextView(store: store, noteID: noteID, text: store.bodyBinding(noteID),
-                             menu: menu, autoFocus: autoFocus, onEscape: onEscape)
+                             menu: menu, autoFocus: autoFocus, focusToken: focusToken, onEscape: onEscape)
 
                 if store.notes.first(where: { $0.id == noteID })?.body.isEmpty ?? true {
                     Text("Start typing, or type / for commands")
@@ -168,9 +170,11 @@ struct NoteTextView: NSViewRepresentable {
     @Binding var text: String
     let menu: SlashMenuModel
     let autoFocus: Bool
+    let focusToken: Int
     let onEscape: () -> Bool
 
-    static let inset = NSSize(width: 10, height: 10)
+    /// Space around the text. The note's header lines up with it.
+    static let inset = NSSize(width: 20, height: 6)
 
     func makeCoordinator() -> NoteEditorCoordinator { NoteEditorCoordinator(self) }
 
@@ -199,7 +203,15 @@ struct NoteTextView: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.font = NoteStyler.baseFont
-        textView.string = text
+        textView.imagesURL = store.imagesURL
+        textView.saveImage = { [store] source in
+            switch source {
+            case .file(let url): return store.saveImage(copying: url)
+            case .png(let data): return store.saveImage(png: data)
+            }
+        }
+        textView.registerForDraggedTypes(NoteNSTextView.imageDragTypes)
+        textView.textStorage?.setAttributedString(NoteImages.attributed(body: text, imagesURL: store.imagesURL))
         textView.delegate = context.coordinator
         NoteStyler.apply(to: textView)
 
@@ -211,6 +223,7 @@ struct NoteTextView: NSViewRepresentable {
         scroll.documentView = textView
 
         context.coordinator.textView = textView
+        context.coordinator.focusToken = focusToken
         context.coordinator.connectMenu()
 
         if autoFocus {
@@ -224,19 +237,385 @@ struct NoteTextView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
-        guard let textView = context.coordinator.textView, textView.string != text else { return }
-        textView.string = text
+        if focusToken != context.coordinator.focusToken, let textView = context.coordinator.textView {
+            context.coordinator.focusToken = focusToken
+            DispatchQueue.main.async {
+                textView.window?.makeFirstResponder(textView)
+                textView.setSelectedRange(NSRange(location: 0, length: 0))
+            }
+        }
+        guard let textView = context.coordinator.textView, let storage = textView.textStorage,
+              NoteImages.body(from: storage) != text else { return }
+        storage.setAttributedString(NoteImages.attributed(body: text, imagesURL: store.imagesURL))
         NoteStyler.apply(to: textView)
     }
 }
 
-/// Lets checkboxes (☐ / ☑) at the start of a line be ticked with a click.
+/// Lets checkboxes (☐ / ☑) at the start of a line be ticked with a click, and takes pictures:
+/// dropped image files, the screenshot thumbnail, or a pasted image. Double-click a picture to open it.
 final class NoteNSTextView: NSTextView {
     static let unchecked: unichar = 0x2610 // ☐
     static let checked: unichar = 0x2611   // ☑
 
+    enum ImageSource {
+        case file(URL)
+        case png(Data)
+    }
+
+    /// Where the note's pictures are, and how to save a new one (returns its file name).
+    var imagesURL: URL?
+    var saveImage: ((ImageSource) -> String?)?
+
+    static var imageDragTypes: [NSPasteboard.PasteboardType] {
+        [.fileURL, .png, .tiff] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+    }
+
+    override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {
+        // Keep the text view's own types (text, links) as well as the image ones.
+        super.registerForDraggedTypes(Array(Set(registeredDraggedTypes + newTypes)))
+    }
+
+    // MARK: Dropping pictures
+
+    /// A note being dragged to reorder the sidebar; never dropped into text.
+    private func isSidebarNote(_ sender: NSDraggingInfo) -> Bool {
+        sender.draggingPasteboard.string(forType: .string)?.hasPrefix(NoteReorderDrop.prefix) ?? false
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if isSidebarNote(sender) { return [] }
+        return NoteImages.hasImage(on: sender.draggingPasteboard) ? dragUpdate(sender) : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if isSidebarNote(sender) { return [] }
+        return NoteImages.hasImage(on: sender.draggingPasteboard) ? dragUpdate(sender) : super.draggingUpdated(sender)
+    }
+
+    /// Shows where the picture will go by moving the caret there.
+    private func dragUpdate(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let point = convert(sender.draggingLocation, from: nil)
+        setSelectedRange(NSRange(location: characterIndexForInsertion(at: point), length: 0))
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if isSidebarNote(sender) { return false }
+        let pasteboard = sender.draggingPasteboard
+        guard NoteImages.hasImage(on: pasteboard) else { return super.performDragOperation(sender) }
+        let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+        window?.makeFirstResponder(self)
+        return takeImages(from: pasteboard, at: index)
+    }
+
+    // MARK: Pasting pictures
+
+    override func paste(_ sender: Any?) {
+        let pasteboard = NSPasteboard.general
+        // Text wins over a picture, except for image files copied in Finder.
+        let hasText = pasteboard.string(forType: .string) != nil
+        if !NoteImages.imageFileURLs(on: pasteboard).isEmpty || (!hasText && NoteImages.hasImage(on: pasteboard)) {
+            if takeImages(from: pasteboard, at: selectedRange().location, replacing: selectedRange()) { return }
+        }
+        super.paste(sender)
+    }
+
+    /// Saves the pictures on a pasteboard and puts them in the note. Returns false if there were none.
+    private func takeImages(from pasteboard: NSPasteboard, at index: Int, replacing: NSRange? = nil) -> Bool {
+        let urls = NoteImages.imageFileURLs(on: pasteboard)
+        if !urls.isEmpty {
+            insertImages(urls.compactMap { saveImage?(.file($0)) }, at: index, replacing: replacing)
+            return true
+        }
+        let promises = NoteImages.imagePromises(on: pasteboard)
+        if !promises.isEmpty {
+            // The files arrive a moment later; each goes after the one before.
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("DorisDrops-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var next = index
+            for promise in promises {
+                promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: .main) { [weak self] url, error in
+                    guard let self, error == nil, let file = self.saveImage?(.file(url)) else { return }
+                    next = self.insertImages([file], at: min(next, (self.string as NSString).length))
+                }
+            }
+            return true
+        }
+        if let png = NoteImages.pngData(on: pasteboard), let file = saveImage?(.png(png)) {
+            insertImages([file], at: index, replacing: replacing)
+            return true
+        }
+        return false
+    }
+
+    /// Puts pictures into the note at `index`, each on a line of its own. Returns the position after them.
+    @discardableResult
+    private func insertImages(_ files: [String], at index: Int, replacing: NSRange? = nil) -> Int {
+        guard let imagesURL, let storage = textStorage, !files.isEmpty else { return index }
+        let range = replacing ?? NSRange(location: index, length: 0)
+        let s = string as NSString
+        let start = range.location, end = NSMaxRange(range)
+        let insert = NSMutableAttributedString()
+        if start > 0 && s.character(at: start - 1) != 0x0A { insert.append(NSAttributedString(string: "\n")) }
+        for (i, file) in files.enumerated() {
+            if i > 0 { insert.append(NSAttributedString(string: "\n")) }
+            insert.append(NoteImages.picture(file: file, imagesURL: imagesURL))
+        }
+        // Always leave a line after the picture to keep writing on.
+        if end >= s.length || s.character(at: end) != 0x0A { insert.append(NSAttributedString(string: "\n")) }
+
+        guard shouldChangeText(in: range, replacementString: insert.string) else { return index }
+        storage.replaceCharacters(in: range, with: insert)
+        didChangeText()
+        let after = start + insert.length
+        setSelectedRange(NSRange(location: after, length: 0))
+        scrollRangeToVisible(NSRange(location: after, length: 0))
+        return after
+    }
+
+    // MARK: Resizing pictures
+
+    /// The picture showing its grip, and the one being resized.
+    private var hoveredPicture: Int?
+    private var resizing: (index: Int, startX: CGFloat, startWidth: CGFloat)?
+    private var pictureTracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pictureTracking { removeTrackingArea(pictureTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        pictureTracking = area
+    }
+
+    /// The picture under a point: its character index and where it's drawn, in this view's coordinates.
+    private func picture(at point: NSPoint) -> (index: Int, frame: NSRect)? {
+        guard let layout = layoutManager, let container = textContainer, let storage = textStorage else { return nil }
+        let local = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layout.glyphIndex(for: local, in: container)
+        let index = layout.characterIndexForGlyph(at: glyph)
+        guard NoteImages.file(at: index, in: storage) != nil, let frame = pictureFrame(glyph: glyph),
+              frame.insetBy(dx: -4, dy: -4).contains(point) else { return nil }
+        return (index, frame)
+    }
+
+    private func pictureFrame(glyph: Int) -> NSRect? {
+        guard let layout = layoutManager else { return nil }
+        let size = layout.attachmentSize(forGlyphAt: glyph)
+        guard size.width > 0 else { return nil }
+        let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let location = layout.location(forGlyphAt: glyph)   // x, and the baseline the picture sits on
+        return NSRect(x: line.minX + location.x + textContainerOrigin.x,
+                      y: line.minY + location.y - size.height + textContainerOrigin.y,
+                      width: size.width, height: size.height)
+    }
+
+    private func pictureFrame(index: Int) -> NSRect? {
+        guard let layout = layoutManager else { return nil }
+        return pictureFrame(glyph: layout.glyphIndexForCharacter(at: index))
+    }
+
+    private func onHandle(_ point: NSPoint, of picture: (index: Int, frame: NSRect)) -> Bool {
+        NoteImageCell.handleRect(for: picture.frame).insetBy(dx: -4, dy: -4).contains(point)
+    }
+
+    private func setHovered(_ index: Int?) {
+        guard index != hoveredPicture, let storage = textStorage else { return }
+        for old in [hoveredPicture, index].compactMap({ $0 }) {
+            NoteImages.cell(at: old, in: storage)?.showsHandle = old == index
+            if let frame = pictureFrame(index: old) { setNeedsDisplay(frame.insetBy(dx: -2, dy: -2)) }
+        }
+        hoveredPicture = index
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let point = convert(event.locationInWindow, from: nil)
+        let found = picture(at: point)
+        setHovered(found?.index)
+        if let found, onHandle(point, of: found) { NSCursor.resizeLeftRight.set() }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if resizing == nil { setHovered(nil) }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let resizing, let storage = textStorage, let cell = NoteImages.cell(at: resizing.index, in: storage) else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        let room = (textContainer?.size.width ?? bounds.width) - 12
+        cell.preferredWidth = min(max(NoteImages.minWidth, resizing.startWidth + point.x - resizing.startX), room)
+        layoutManager?.invalidateLayout(forCharacterRange: NSRange(location: resizing.index, length: 1), actualCharacterRange: nil)
+        needsDisplay = true
+        NSCursor.resizeLeftRight.set()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let resizing, let storage = textStorage else {
+            super.mouseUp(with: event)
+            return
+        }
+        self.resizing = nil
+        let width = NoteImages.cell(at: resizing.index, in: storage)?.preferredWidth
+        setPictureWidth(at: resizing.index, to: width.map { $0.rounded() })
+    }
+
+    /// Saves a picture's width (nil: back to its natural size).
+    private func setPictureWidth(at index: Int, to width: CGFloat?) {
+        guard let storage = textStorage, let cell = NoteImages.cell(at: index, in: storage) else { return }
+        let range = NSRange(location: index, length: 1)
+        guard shouldChangeText(in: range, replacementString: nil) else { return }
+        if let width {
+            storage.addAttribute(NoteImages.widthKey, value: width, range: range)
+        } else {
+            storage.removeAttribute(NoteImages.widthKey, range: range)
+        }
+        cell.preferredWidth = width
+        layoutManager?.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+        didChangeText()
+        needsDisplay = true
+    }
+
+    // MARK: Right-click on a picture
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let found = picture(at: point), let storage = textStorage,
+              let file = NoteImages.file(at: found.index, in: storage) else { return super.menu(for: event) }
+        let current = storage.attribute(NoteImages.widthKey, at: found.index, effectiveRange: nil) as? CGFloat
+
+        let menu = NSMenu()
+        let sizes: [(String, CGFloat?)] = [("Small", 240), ("Medium", 400), ("Large", 640),
+                                           ("Fit Width", NoteImages.fullWidth), ("Original Size", nil)]
+        for (title, width) in sizes {
+            let item = NSMenuItem(title: title, action: #selector(choosePictureSize(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = PictureSizeChoice(index: found.index, width: width)
+            item.state = current == width ? .on : .off
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        if let url = imagesURL?.appendingPathComponent(file) {
+            let open = NSMenuItem(title: "Open in Preview", action: #selector(openPicture(_:)), keyEquivalent: "")
+            open.target = self
+            open.representedObject = url
+            menu.addItem(open)
+            let reveal = NSMenuItem(title: "Show in Finder", action: #selector(revealPicture(_:)), keyEquivalent: "")
+            reveal.target = self
+            reveal.representedObject = url
+            menu.addItem(reveal)
+        }
+        return menu
+    }
+
+    private final class PictureSizeChoice: NSObject {
+        let index: Int
+        let width: CGFloat?
+        init(index: Int, width: CGFloat?) { self.index = index; self.width = width }
+    }
+
+    @objc private func choosePictureSize(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? PictureSizeChoice else { return }
+        setPictureWidth(at: choice.index, to: choice.width)
+    }
+
+    @objc private func openPicture(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL { NSWorkspace.shared.open(url) }
+    }
+
+    @objc private func revealPicture(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
+
+    // MARK: Formatting (Format menu and its shortcuts)
+
+    /// Notes are Markdown, so formatting wraps the selection in markers, which the styler then
+    /// shows as bold, highlighted and so on. Doing it again on formatted text takes the markers off.
+    @objc func formatBold(_ sender: Any?) { toggleWrap("**") }
+    @objc func formatItalic(_ sender: Any?) { toggleWrap("_") }
+    @objc func formatHighlight(_ sender: Any?) { toggleWrap("==") }
+    @objc func formatStrikethrough(_ sender: Any?) { toggleWrap("~~") }
+    @objc func formatCode(_ sender: Any?) { toggleWrap("`") }
+
+    private func toggleWrap(_ marker: String) {
+        guard isEditable, let storage = textStorage else { return }
+        let s = string as NSString
+        let m = (marker as NSString).length
+        var r = selectedRange()
+
+        if r.length == 0 {
+            // No selection: format the word at the cursor, or start an empty pair to type into.
+            let word = selectionRange(forProposedRange: r, granularity: .selectByWord)
+            if word.length > 0, s.substring(with: word).rangeOfCharacter(from: .alphanumerics) != nil {
+                r = word
+            } else {
+                replaceFormatted(r, with: NSAttributedString(string: marker + marker))
+                setSelectedRange(NSRange(location: r.location + m, length: 0))
+                return
+            }
+        }
+        // Leave spaces and line breaks at either end outside the markers.
+        while r.length > 0, let scalar = UnicodeScalar(s.character(at: r.location)),
+              CharacterSet.whitespacesAndNewlines.contains(scalar) {
+            r = NSRange(location: r.location + 1, length: r.length - 1)
+        }
+        while r.length > 0, let scalar = UnicodeScalar(s.character(at: NSMaxRange(r) - 1)),
+              CharacterSet.whitespacesAndNewlines.contains(scalar) {
+            r.length -= 1
+        }
+        guard r.length > 0 else { return }
+
+        func text(at location: Int, _ length: Int) -> String? {
+            guard location >= 0, location + length <= s.length else { return nil }
+            return s.substring(with: NSRange(location: location, length: length))
+        }
+
+        if text(at: r.location - m, m) == marker, text(at: NSMaxRange(r), m) == marker {
+            // Markers just outside the selection: take them off.
+            let inner = storage.attributedSubstring(from: r)
+            replaceFormatted(NSRange(location: r.location - m, length: r.length + 2 * m), with: inner)
+            setSelectedRange(NSRange(location: r.location - m, length: r.length))
+        } else if r.length > 2 * m, text(at: r.location, m) == marker, text(at: NSMaxRange(r) - m, m) == marker {
+            // Markers selected along with the text: take them off.
+            let inner = storage.attributedSubstring(from: NSRange(location: r.location + m, length: r.length - 2 * m))
+            replaceFormatted(r, with: inner)
+            setSelectedRange(NSRange(location: r.location, length: inner.length))
+        } else {
+            let wrapped = NSMutableAttributedString(string: marker)
+            wrapped.append(storage.attributedSubstring(from: r))
+            wrapped.append(NSAttributedString(string: marker))
+            replaceFormatted(r, with: wrapped)
+            setSelectedRange(NSRange(location: r.location + m, length: r.length))
+        }
+    }
+
+    /// Replaces text as one undoable edit, keeping any pictures inside it.
+    private func replaceFormatted(_ range: NSRange, with text: NSAttributedString) {
+        guard let storage = textStorage, shouldChangeText(in: range, replacementString: text.string) else { return }
+        storage.replaceCharacters(in: range, with: text)
+        didChangeText()
+    }
+
+    // MARK: Clicking
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        // Grabbing a picture's grip starts resizing it.
+        if let found = picture(at: point), onHandle(point, of: found) {
+            resizing = (found.index, point.x, found.frame.width)
+            setHovered(found.index)
+            return
+        }
+        if event.clickCount == 2, let url = imageURL(at: point) {
+            NSWorkspace.shared.open(url)
+            return
+        }
         if let index = checkboxIndex(at: point) {
             let s = string as NSString
             let replacement = s.character(at: index) == Self.unchecked ? "☑" : "☐"
@@ -248,6 +627,18 @@ final class NoteNSTextView: NSTextView {
             return
         }
         super.mouseDown(with: event)
+    }
+
+    /// The picture file under the pointer, if any.
+    private func imageURL(at point: NSPoint) -> URL? {
+        guard let layout = layoutManager, let container = textContainer, let storage = textStorage,
+              let imagesURL else { return nil }
+        let local = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layout.glyphIndex(for: local, in: container)
+        let index = layout.characterIndexForGlyph(at: glyph)
+        guard let file = NoteImages.file(at: index, in: storage) else { return nil }
+        let rect = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        return rect.contains(local) ? imagesURL.appendingPathComponent(file) : nil
     }
 
     private func checkboxIndex(at point: NSPoint) -> Int? {
@@ -273,6 +664,7 @@ final class NoteNSTextView: NSTextView {
 final class NoteEditorCoordinator: NSObject, NSTextViewDelegate {
     var parent: NoteTextView
     weak var textView: NSTextView?
+    var focusToken = 0
 
     /// Range of the "/word" being typed.
     private var tokenRange: NSRange?
@@ -292,8 +684,8 @@ final class NoteEditorCoordinator: NSObject, NSTextViewDelegate {
     // MARK: Text changes
 
     func textDidChange(_ notification: Notification) {
-        guard let textView else { return }
-        parent.text = textView.string
+        guard let textView, let storage = textView.textStorage else { return }
+        parent.text = NoteImages.body(from: storage)
         // Restyling while an input method is composing text would interrupt it.
         if !textView.hasMarkedText() { NoteStyler.apply(to: textView) }
         updateMenu()
@@ -615,6 +1007,60 @@ enum NoteStyler {
     static let lineSpacing: CGFloat = 5
     static let baseFont = NSFont.systemFont(ofSize: bodySize)
 
+    // Inline formatting, all within one line: **bold**, _italic_, ==highlight==, ~~strikethrough~~, `code`.
+    private static let boldPattern = try! NSRegularExpression(pattern: #"\*\*(?=\S)(.+?)(?<=\S)\*\*"#)
+    private static let italicPattern = try! NSRegularExpression(pattern: #"(?<![\w_])_(?=\S)(.+?)(?<=\S)_(?![\w_])"#)
+    private static let highlightPattern = try! NSRegularExpression(pattern: #"==(?=\S)(.+?)(?<=\S)=="#)
+    private static let strikePattern = try! NSRegularExpression(pattern: #"~~(?=\S)(.+?)(?<=\S)~~"#)
+    private static let codePattern = try! NSRegularExpression(pattern: #"`([^`\n]+)`"#)
+
+    private static func applyInline(to storage: NSTextStorage, skipping codeLines: [NSRange]) {
+        let full = NSRange(location: 0, length: storage.length)
+        let text = storage.string
+        let dim = NSColor.tertiaryLabelColor
+
+        func each(_ pattern: NSRegularExpression, _ apply: (_ inner: NSRange) -> Void) {
+            for match in pattern.matches(in: text, range: full)
+            where !codeLines.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+                let inner = match.range(at: 1)
+                apply(inner)
+                // The markers themselves stay visible but faint.
+                storage.addAttribute(.foregroundColor, value: dim,
+                                     range: NSRange(location: match.range.location, length: inner.location - match.range.location))
+                storage.addAttribute(.foregroundColor, value: dim,
+                                     range: NSRange(location: NSMaxRange(inner), length: NSMaxRange(match.range) - NSMaxRange(inner)))
+            }
+        }
+        func addTrait(_ trait: NSFontTraitMask, _ range: NSRange) {
+            storage.enumerateAttribute(.font, in: range) { value, r, _ in
+                let font = value as? NSFont ?? baseFont
+                storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: trait), range: r)
+            }
+        }
+
+        each(codePattern) { inner in
+            storage.addAttributes([.font: NSFont.monospacedSystemFont(ofSize: bodySize - 1, weight: .regular),
+                                   .backgroundColor: NSColor.labelColor.withAlphaComponent(0.08)], range: inner)
+        }
+        each(boldPattern) { addTrait(.boldFontMask, $0) }
+        each(italicPattern) { addTrait(.italicFontMask, $0) }
+        each(highlightPattern) { inner in
+            storage.addAttribute(.backgroundColor, value: Theme.nsAccent.withAlphaComponent(0.3), range: inner)
+        }
+        each(strikePattern) { inner in
+            storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                                   .foregroundColor: NSColor.secondaryLabelColor], range: inner)
+        }
+    }
+
+    /// A picture's line: a little room above and below.
+    static let pictureStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.paragraphSpacingBefore = 6
+        style.paragraphSpacing = 6
+        return style
+    }()
+
     /// Spacing added below every line. Extra space goes below, so the first line stays put.
     static let paragraphStyle: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
@@ -629,9 +1075,24 @@ enum NoteStyler {
         let base: [NSAttributedString.Key: Any] = [.font: baseFont, .foregroundColor: NSColor.textColor,
                                                    .paragraphStyle: paragraphStyle]
 
+        // Restyling resets every attribute, so note the pictures first and put them back after.
+        var pictures: [(NSRange, [NSAttributedString.Key: Any])] = []
+        storage.enumerateAttribute(NoteImages.fileKey, in: full) { value, range, _ in
+            guard value is String else { return }
+            for i in range.location..<NSMaxRange(range) {
+                let attrs = storage.attributes(at: i, effectiveRange: nil)
+                    .filter { [.attachment, NoteImages.fileKey, NoteImages.widthKey].contains($0.key) }
+                pictures.append((NSRange(location: i, length: 1), attrs))
+            }
+        }
+
         storage.beginEditing()
         storage.setAttributes(base, range: full)
+        for (range, attrs) in pictures {
+            storage.addAttributes(attrs.merging([.paragraphStyle: pictureStyle]) { $1 }, range: range)
+        }
         var inCode = false
+        var codeLines: [NSRange] = []
         s.enumerateSubstrings(in: full, options: [.byLines, .substringNotRequired]) { _, line, _, _ in
             let text = s.substring(with: line)
             func style(_ attrs: [NSAttributedString.Key: Any], _ range: NSRange = line) {
@@ -641,6 +1102,7 @@ enum NoteStyler {
                 style([.foregroundColor: NSColor.tertiaryLabelColor], NSRange(location: line.location, length: length))
             }
 
+            if text.hasPrefix("```") || inCode { codeLines.append(line) }
             if text.hasPrefix("```") {
                 inCode.toggle()
                 style([.font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
@@ -671,6 +1133,7 @@ enum NoteStyler {
                 style([.foregroundColor: NSColor.tertiaryLabelColor])
             }
         }
+        applyInline(to: storage, skipping: codeLines)
         storage.endEditing()
         textView.typingAttributes = base
     }

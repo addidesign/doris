@@ -148,7 +148,7 @@ struct QuickNoteView: View {
                     .lineSpacing(NoteStyler.lineSpacing)
                     .scrollContentBackground(.hidden)
                 if draft.text.isEmpty {
-                    Text("The first line becomes the title…")
+                    Text("Write a note…")
                         .font(.system(size: NoteStyler.bodySize))
                         .foregroundStyle(.tertiary)
                         .padding(.leading, 5)

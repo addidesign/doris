@@ -397,6 +397,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 
+        // Formatting for the note editor. The actions go to whichever note has the cursor.
+        let formatMenu = submenu(in: mainMenu, title: "Format")
+        let formats: [(String, Selector, String, NSEvent.ModifierFlags)] = [
+            ("Bold", #selector(NoteNSTextView.formatBold(_:)), "b", .command),
+            ("Italic", #selector(NoteNSTextView.formatItalic(_:)), "i", .command),
+            ("Highlight", #selector(NoteNSTextView.formatHighlight(_:)), "h", [.command, .shift]),
+            ("Strikethrough", #selector(NoteNSTextView.formatStrikethrough(_:)), "x", [.command, .shift]),
+            ("Code", #selector(NoteNSTextView.formatCode(_:)), "e", .command),
+        ]
+        for (title, action, key, modifiers) in formats {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            formatMenu.addItem(item)   // no target: it goes to the note editor with the cursor
+        }
+
         let viewMenu = submenu(in: mainMenu, title: "View")
         viewMenu.addItem(item("Show To-Dos and Notes", #selector(showEverything), "1"))
         viewMenu.addItem(item("Show Only To-Dos", #selector(showOnlyTodos), "2"))

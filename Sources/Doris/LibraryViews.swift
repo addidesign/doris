@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Sidebar
 
@@ -270,11 +271,7 @@ struct SidebarRail: View {
             }
             .frame(width: 32, height: 28)
             .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(alignment: .leading) {
-                if selected {
-                    Capsule().fill(Theme.gradientDown).frame(width: 3, height: 16).offset(x: -6)
-                }
-            }
+
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -713,7 +710,7 @@ extension AppState {
     }
 }
 
-/// A clickable sidebar row. Selected: an accent-tinted pill with a gradient bar on its left edge.
+/// A clickable sidebar row. Selected: an accent-tinted pill.
 /// Hovered: a faint raised fill. (Doris draws its own selection instead of the system's blue one.)
 struct SidebarRowStyle: ViewModifier {
     let selected: Bool
@@ -729,11 +726,6 @@ struct SidebarRowStyle: ViewModifier {
                 RoundedRectangle(cornerRadius: 7)
                     .fill(selected ? Theme.selection : hovering ? Theme.raised.opacity(0.7) : .clear)
             )
-            .overlay(alignment: .leading) {
-                if selected {
-                    Capsule().fill(Theme.gradientDown).frame(width: 3).padding(.vertical, 4)
-                }
-            }
             .padding(.horizontal, -6)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
@@ -742,6 +734,34 @@ struct SidebarRowStyle: ViewModifier {
 }
 
 // MARK: - Files in the sidebar
+
+/// Reorders notes in the sidebar as one is dragged over the others. The drag carries plain text,
+/// "doris-note:<id>"; the note editor ignores that text, so a stray drop doesn't paste it anywhere.
+struct NoteReorderDrop: DropDelegate {
+    static let prefix = "doris-note:"
+    let target: UUID
+    let store: Store
+    let state: AppState
+
+    /// Only notes dragged from the sidebar, not text from elsewhere.
+    func validateDrop(info: DropInfo) -> Bool {
+        state.draggingNoteID != nil && info.hasItemsConforming(to: [.text])
+    }
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged = state.draggingNoteID, dragged != target else { return }
+        withAnimation(.easeInOut(duration: 0.15)) { store.moveNote(dragged, to: target) }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        state.draggingNoteID = nil
+        return true
+    }
+
+    func dropExited(info: DropInfo) {}
+}
 
 enum SidebarSelection: Hashable {
     case filter(Filter)
@@ -754,6 +774,7 @@ struct SidebarFileRow: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var state: AppState
     let entry: Entry
+    @State private var hoveringNote: UUID?
 
     var body: some View {
         switch entry {
@@ -785,7 +806,29 @@ struct SidebarFileRow: View {
                 Text(note.title)
                     .font(.system(size: 12))
                     .lineLimit(1)
+                Spacer(minLength: 2)
+                // Quick delete: straight to the Bin, no question asked (it can be restored from there).
+                Button {
+                    if state.openNoteID == note.id { state.openNoteID = nil }
+                    withAnimation { store.binNote(note.id) }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(hoveringNote == note.id ? 1 : 0)
+                .help("Move to Bin")
             }
+            .onHover { hoveringNote = $0 ? note.id : (hoveringNote == note.id ? nil : hoveringNote) }
+            // Drag a note onto another in the same folder to reorder; the others move aside as you go.
+            .onDrag {
+                state.draggingNoteID = note.id
+                return NSItemProvider(object: (NoteReorderDrop.prefix + note.id.uuidString) as NSString)
+            }
+            .onDrop(of: [.text], delegate: NoteReorderDrop(target: note.id, store: store, state: state))
             .modifier(SidebarRowStyle(selected: state.sidebarSelection == .note(note.id)) {
                 state.select(.note(note.id), store: store)
             })

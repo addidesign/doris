@@ -32,9 +32,10 @@ The colours of macOS's own controls inside Doris (default buttons, focus rings) 
 There are no separate to-do and note sections: any folder can hold both. The sidebar lists **folders**, **labels** and the **Bin**.
 
 - The button at the top left (or ⌃⌘S) collapses the sidebar to a slim strip of icons; hover an icon to see its name. The Folders and Labels headings fold up too.
-- Drag the grip (the pill with three dots) on the sidebar's edge to resize it. Double-click it for the standard width; drag it very narrow to collapse the sidebar. When a note is open beside the list, the list's edge has the same grip. Doris remembers both widths and which folders you've opened or closed.
+- Drag the thin bar on the sidebar's edge to resize it; it lights up when you hover it. Double-click it for the standard width; drag it very narrow to collapse the sidebar. When a note is open beside the list, the list's edge has the same bar. Doris remembers both widths and which folders you've opened or closed.
 
 - Folders (and the Inbox) open in the sidebar to show their subfolders, then their open to-dos and notes. Click a note to open it, or a to-do to jump to it in the list; click a to-do's circle to tick it off.
+- Drag notes up and down in the sidebar to put them in your own order (new notes go on top). Hover a note in the sidebar and click its **×** to move it straight to the Bin, without being asked.
 - Right-click almost anywhere in the sidebar or the list for **New To-Do**, **New Note** and **New Folder**, plus **New Subfolder** when you click on a folder or something in one. On a folder, the Inbox or a label, the new item goes there. On a to-do or note, it goes in the same folder with the same labels, and a new to-do lands right below the one you clicked. On a section heading, it goes in that section. On empty space, it goes into whatever the list is showing. Folders' menus also have rename, move and delete.
 - Add to-dos right in the list: click **+ Add to-do** at the end of a section, or press **Return** on a to-do to start a new one below it. Return on an empty to-do stops; a to-do left empty disappears.
 - Drag to-dos to reorder them (grab the ≡ handle that appears on hover), or right-click → **Move Up** / **Move Down**.
@@ -53,6 +54,28 @@ There are no separate to-do and note sections: any folder can hold both. The sid
 ## Deleting and the Bin
 
 Deleting a to-do or note always asks first, then moves it to the **Bin** (bottom of the sidebar, or ⇧⌘B). In the Bin you can **restore** an item, which puts it back in its folder or the Inbox if that folder is gone, or **delete it forever**. Deleting forever and **Empty Bin** ask again, because they can't be undone. Nothing is removed from the Bin automatically.
+
+## Formatting text in notes
+
+Select some text (or put the cursor in a word) and use the **Format** menu or its shortcuts. Doing it again removes the formatting.
+
+| Keys | Format | Saved as |
+|---|---|---|
+| ⌘B | Bold | `**text**` |
+| ⌘I | Italic | `_text_` |
+| ⇧⌘H | Highlight | `==text==` |
+| ⇧⌘X | Strikethrough | `~~text~~` |
+| ⌘E | Code | `` `text` `` |
+
+The markers stay in the note (faintly), so notes remain plain Markdown.
+
+## Pictures in notes
+
+Drag an image into a note: a screenshot from the Desktop, a file from Finder, or the thumbnail that appears right after you take a screenshot. You can also paste an image with ⌘V (for example a screenshot taken with ⌃⇧⌘4). The picture goes on a line of its own where you drop it, scaled to fit the note. Double-click a picture to open it in Preview; delete it like any character.
+
+To resize a picture, hover it and drag the grip in its bottom-right corner. Or right-click it for **Small**, **Medium**, **Large**, **Fit Width** (as wide as the note) or **Original Size**, plus **Open in Preview** and **Show in Finder**. The width is saved in the note's text the way other Markdown note apps write it: `![image|400](images/…)`.
+
+Doris copies each picture into `~/Library/Application Support/Doris/Images/`, and the note keeps a Markdown line pointing to it (`![image](images/…)`). Pictures are never deleted automatically, so restoring a backup or a note from the Bin always finds them.
 
 ## Slash commands in notes
 

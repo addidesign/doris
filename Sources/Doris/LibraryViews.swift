@@ -104,9 +104,23 @@ struct LibrarySidebar: View {
     /// A folder (or the Inbox, for nil) that opens to show its subfolders, then its to-dos and notes.
     private func folderOrInbox(_ folder: Folder?) -> AnyView {
         let folderID = folder?.id
-        let label = row(folder?.name ?? Store.inboxName, symbol: folder == nil ? "tray" : "folder",
-                        filter: folderID.map(Filter.folder) ?? .unfiled)
+        let base = row(folder?.name ?? Store.inboxName, symbol: folder == nil ? "tray" : "folder",
+                       filter: folderID.map(Filter.folder) ?? .unfiled)
             .contextMenu { folderMenu(folder) }
+        // Folders can be dragged above, below or into other folders; notes can be dropped into them.
+        // The Inbox takes drops but can't be dragged itself.
+        let label: AnyView
+        if let folderID {
+            label = AnyView(base
+                .onDrag {
+                    state.draggingNoteID = nil
+                    state.draggingFolderID = folderID
+                    return NSItemProvider(object: (FolderDrop.prefix + folderID.uuidString) as NSString)
+                }
+                .modifier(FolderDropTarget(folderID: folderID)))
+        } else {
+            label = AnyView(base.modifier(FolderDropTarget(folderID: nil)))
+        }
         let subfolders = folder == nil ? [] : store.childFolders(of: folderID)
         let files = store.files(inFolder: folderID, showing: state.kindFilter)
         if subfolders.isEmpty && files.isEmpty { return AnyView(label) }
@@ -763,6 +777,115 @@ struct NoteReorderDrop: DropDelegate {
     func dropExited(info: DropInfo) {}
 }
 
+// MARK: - Dragging folders
+
+enum FolderDropZone { case before, inside, after }
+
+/// Shows where a dragged folder or note will land on a folder row: a line above or below it
+/// (alongside that folder), or the whole row lit up (inside it).
+struct FolderDropTarget: ViewModifier {
+    let folderID: UUID?   // nil = the Inbox
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var state: AppState
+    @State private var zone: FolderDropZone?
+    @State private var height: CGFloat = 24
+
+    func body(content: Content) -> some View {
+        content
+            .background(GeometryReader { geometry in
+                Color.clear
+                    .onAppear { height = geometry.size.height }
+                    .onChange(of: geometry.size.height) { height = $0 }
+            })
+            .background(
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(Theme.accent.opacity(0.16))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.accent, lineWidth: 1.5))
+                    .padding(.horizontal, -6)
+                    .opacity(zone == .inside ? 1 : 0)
+            )
+            .overlay(alignment: .top) { insertionLine.opacity(zone == .before ? 1 : 0).offset(y: -2) }
+            .overlay(alignment: .bottom) { insertionLine.opacity(zone == .after ? 1 : 0).offset(y: 2) }
+            .onDrop(of: [.text], delegate: FolderDrop(folderID: folderID, height: height,
+                                                      store: store, state: state, zone: $zone))
+    }
+
+    private var insertionLine: some View {
+        Capsule()
+            .fill(Theme.gradient)
+            .frame(height: 2.5)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Drops onto a folder row. The drag carries plain text ("doris-folder:<id>" or "doris-note:<id>"),
+/// which the note editor ignores.
+struct FolderDrop: DropDelegate {
+    static let prefix = "doris-folder:"
+    let folderID: UUID?
+    let height: CGFloat
+    let store: Store
+    let state: AppState
+    @Binding var zone: FolderDropZone?
+
+    func validateDrop(info: DropInfo) -> Bool {
+        (state.draggingFolderID != nil || state.draggingNoteID != nil) && info.hasItemsConforming(to: [.text])
+    }
+
+    /// Top quarter: above this folder. Bottom quarter: below it. Middle: inside it.
+    /// The Inbox only takes things inside it (a folder dropped there goes to the top level).
+    private func zone(for info: DropInfo) -> FolderDropZone? {
+        if state.draggingNoteID != nil { return .inside }
+        guard let dragged = state.draggingFolderID, dragged != folderID else { return nil }
+        guard let folderID else {
+            return store.folder(dragged)?.parentID == nil ? nil : .inside
+        }
+        let y = info.location.y
+        let proposed: FolderDropZone = y < height * 0.28 ? .before : y > height * 0.72 ? .after : .inside
+        switch proposed {
+        case .inside:
+            return store.canMoveFolder(dragged, into: folderID) ? .inside : nil
+        case .before, .after:
+            let parent = store.folder(folderID)?.parentID
+            return store.canMoveFolder(dragged, into: parent) ? proposed : nil
+        }
+    }
+
+    func dropEntered(info: DropInfo) { zone = zone(for: info) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let new = zone(for: info)
+        if new != zone { zone = new }
+        return DropProposal(operation: new == nil ? .forbidden : .move)
+    }
+
+    func dropExited(info: DropInfo) { zone = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let landing = zone(for: info)
+        zone = nil
+        defer {
+            state.draggingFolderID = nil
+            state.draggingNoteID = nil
+        }
+        guard let landing else { return false }
+        withAnimation(.easeInOut(duration: 0.15)) {
+            if let note = state.draggingNoteID {
+                store.moveNote(note, intoFolder: folderID)
+            } else if let dragged = state.draggingFolderID {
+                switch landing {
+                case .inside: store.moveFolder(dragged, into: folderID)
+                case .before, .after:
+                    if let folderID { store.placeFolder(dragged, beside: folderID, after: landing == .after) }
+                }
+            }
+            // Open the folder so what was dropped into it can be seen.
+            if landing == .inside { state.isExpanded(folderID ?? AppState.inboxKey).wrappedValue = true }
+        }
+        return true
+    }
+}
+
 enum SidebarSelection: Hashable {
     case filter(Filter)
     case note(UUID)
@@ -825,6 +948,7 @@ struct SidebarFileRow: View {
             .onHover { hoveringNote = $0 ? note.id : (hoveringNote == note.id ? nil : hoveringNote) }
             // Drag a note onto another in the same folder to reorder; the others move aside as you go.
             .onDrag {
+                state.draggingFolderID = nil
                 state.draggingNoteID = note.id
                 return NSItemProvider(object: (NoteReorderDrop.prefix + note.id.uuidString) as NSString)
             }

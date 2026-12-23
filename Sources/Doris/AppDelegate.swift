@@ -111,6 +111,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.setFrameAutosaveName("DorisMainWindow")
     }
 
+    /// On a board there's no text field to type in, so macOS would put the cursor in the search box
+    /// (making it glow). Clear it, unless a card is being edited or something is being searched for.
+    func releaseSearchFocusOnBoard() {
+        guard state.isBoard(state.filter), state.openNoteID == nil, state.editingTodoID == nil,
+              state.search.isEmpty, let field = window.firstResponder as? NSTextView, field.isFieldEditor else { return }
+        window.makeFirstResponder(nil)
+    }
+
+    /// Fields in the main window (to-dos, cards, titles, search) type into an editor that checks spelling.
+    func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
+        guard sender == window, client is NSTextField else { return nil }
+        return SpellingFieldEditor.shared
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard (notification.object as? NSWindow) == window else { return }
+        DispatchQueue.main.async { self.releaseSearchFocusOnBoard() }
+    }
+
     /// Closing the window only hides it; the app keeps running in the menu bar.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
@@ -367,6 +386,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func showOnlyTodos() { state.kindFilter = .todos; showWindow() }
     @objc func showOnlyNotes() { state.kindFilter = .notes; showWindow() }
     @objc func toggleSidebar() { state.showSidebar.toggle() }
+    @objc func showAsList() { state.setBoard(false, for: state.filter); showWindow() }
+    @objc func showAsBoard() {
+        if state.filter == .bin { state.filter = .all }
+        state.setBoard(true, for: state.filter)
+        showWindow()
+    }
 
     private func buildMainMenu() {
         let mainMenu = NSMenu()
@@ -396,6 +421,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        let spellingItem = editMenu.addItem(withTitle: "Spelling and Grammar", action: nil, keyEquivalent: "")
+        let spellingMenu = NSMenu(title: "Spelling and Grammar")
+        spellingMenu.addItem(withTitle: "Show Spelling and Grammar",
+                             action: #selector(NSText.showGuessPanel(_:)), keyEquivalent: ":")
+        spellingMenu.addItem(withTitle: "Check Document Now",
+                             action: #selector(NSText.checkSpelling(_:)), keyEquivalent: ";")
+        spellingMenu.addItem(.separator())
+        spellingMenu.addItem(withTitle: "Check Spelling While Typing",
+                             action: #selector(NSTextView.toggleContinuousSpellChecking(_:)), keyEquivalent: "")
+        spellingMenu.addItem(withTitle: "Check Grammar With Spelling",
+                             action: #selector(NSTextView.toggleGrammarChecking(_:)), keyEquivalent: "")
+        spellingMenu.addItem(withTitle: "Correct Spelling Automatically",
+                             action: #selector(NSTextView.toggleAutomaticSpellingCorrection(_:)), keyEquivalent: "")
+        spellingItem.submenu = spellingMenu
 
         // Formatting for the note editor. The actions go to whichever note has the cursor.
         let formatMenu = submenu(in: mainMenu, title: "Format")
@@ -416,6 +456,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         viewMenu.addItem(item("Show To-Dos and Notes", #selector(showEverything), "1"))
         viewMenu.addItem(item("Show Only To-Dos", #selector(showOnlyTodos), "2"))
         viewMenu.addItem(item("Show Only Notes", #selector(showOnlyNotes), "3"))
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(item("Show as List", #selector(showAsList), "1", [.command, .option]))
+        viewMenu.addItem(item("Show as Board", #selector(showAsBoard), "2", [.command, .option]))
         viewMenu.addItem(.separator())
         viewMenu.addItem(item("Collapse / Expand Sidebar", #selector(toggleSidebar), "s", [.command, .control]))
         viewMenu.addItem(item("Focus on Note", #selector(toggleFocusMode), "f", [.command, .shift]))

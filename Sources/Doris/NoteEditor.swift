@@ -202,6 +202,7 @@ struct NoteTextView: NSViewRepresentable {
         textView.textContainerInset = Self.inset
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
+        textView.startFollowingSpellingSettings()
         textView.font = NoteStyler.baseFont
         textView.imagesURL = store.imagesURL
         textView.saveImage = { [store] source in
@@ -253,7 +254,7 @@ struct NoteTextView: NSViewRepresentable {
 
 /// Lets checkboxes (☐ / ☑) at the start of a line be ticked with a click, and takes pictures:
 /// dropped image files, the screenshot thumbnail, or a pasted image. Double-click a picture to open it.
-final class NoteNSTextView: NSTextView {
+final class NoteNSTextView: SpellingTextView {
     static let unchecked: unichar = 0x2610 // ☐
     static let checked: unichar = 0x2611   // ☑
 
@@ -277,9 +278,11 @@ final class NoteNSTextView: NSTextView {
 
     // MARK: Dropping pictures
 
-    /// A note being dragged to reorder the sidebar; never dropped into text.
+    /// A note dragged in the sidebar or a card dragged on the board; never dropped into text.
     private func isSidebarNote(_ sender: NSDraggingInfo) -> Bool {
-        sender.draggingPasteboard.string(forType: .string)?.hasPrefix(NoteReorderDrop.prefix) ?? false
+        guard let text = sender.draggingPasteboard.string(forType: .string) else { return false }
+        return text.hasPrefix(NoteReorderDrop.prefix) || text.hasPrefix(KanbanCardDrop.prefix)
+            || text.hasPrefix(FolderDrop.prefix)
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

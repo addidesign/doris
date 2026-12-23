@@ -89,6 +89,7 @@ final class QuickNotePanelController: NSObject, NSWindowDelegate {
     private func focusEditor(in panel: NSPanel) {
         DispatchQueue.main.async {
             guard let textView = panel.contentView.flatMap(Self.findTextView) else { return }
+            Spelling.apply(to: textView)
             panel.makeFirstResponder(textView)
             textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
         }

@@ -21,6 +21,17 @@ Needs macOS 13 or later and the Xcode Command Line Tools (`xcode-select --instal
 - **⌃⌥N** opens a **Quick Note** from any app: a small floating panel for jotting something down without bringing up the main window. The first line becomes the title. **⌘Return** saves it to the Inbox; **Esc** or clicking elsewhere hides it and keeps the draft for next time. It's also in the menu bar icon's menu and under File (⌥⌘N).
 - Use the menu bar icon to turn on **Launch at Login** (install to /Applications first) or hide the Dock icon.
 
+## Board (Kanban)
+
+Use the list / board switch in the header (or View → Show as Board, ⌥⌘2) to show the selected folder or label as a board with five columns: **Backlog**, **Blocked**, **In Progress**, **Testing** and **Complete**. Each folder and label remembers whether it's a list or a board; **All** is the master board with every to-do on it.
+
+- Drag cards between columns, or up and down within one. A column lights up when you drag over it.
+- **+ Add card** at the foot of a column adds a card there, in the folder or label you're looking at.
+- Double-click a card to edit its text. Hover for **×** to move it to the Bin; right-click to move it to another column, change its folder or labels, and more.
+- Complete is the same as done: ticking a to-do moves it to Complete, and unticking it puts it back in the column it came from.
+- In the list, to-dos that are Blocked, In Progress or Testing show a small coloured label, and right-click → **Stage** moves them between columns.
+- Notes aren't on the board. Opening one from the sidebar shows it full width, with a Back button to the board.
+
 ## Themes
 
 Click the palette button in the header (or View → Themes…, ⌥⌘T) to open the Themes window. Click a theme to apply it straight away; the window stays open so you can try a few. There are 28 themes: 27 dark and one light (Paper). Doris remembers your choice.
@@ -69,6 +80,12 @@ Select some text (or put the cursor in a word) and use the **Format** menu or it
 
 The markers stay in the note (faintly), so notes remain plain Markdown.
 
+## Spelling
+
+Misspelt words get a red underline as you type, in notes, note titles, to-dos, board cards and the Quick Note. Right-click an underlined word for suggestions, **Learn Spelling** or **Ignore Spelling**. Words you teach Doris go into the Mac's shared dictionary, so other apps know them too.
+
+**Edit → Spelling and Grammar** has the rest: the spelling panel (⌘:), **Check Document Now** (⌘;), and switches for checking while typing (on), grammar (off) and correcting automatically (follows the Mac's Keyboard setting until you change it). Doris remembers them. The language follows the Mac's settings; the spelling panel lets you pick another.
+
 ## Pictures in notes
 
 Drag an image into a note: a screenshot from the Desktop, a file from Finder, or the thumbnail that appears right after you take a screenshot. You can also paste an image with ⌘V (for example a screenshot taken with ⌃⇧⌘4). The picture goes on a line of its own where you drop it, scaled to fit the note. Double-click a picture to open it in Preview; delete it like any character.
@@ -114,6 +131,7 @@ A command also works mid-line after a space, e.g. `Call the bank /todo`. Notes a
 | ⇧⌘T | Turn Always on Top on or off |
 | ⇧⌘M | Shrink to the corner icon |
 | ⌥⌘T | Themes |
+| ⌥⌘1 / ⌥⌘2 | Show as list / as board |
 | ⌘W | Hide the window |
 
 ## Data

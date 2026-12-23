@@ -60,10 +60,14 @@ struct ItemListView: View {
                                         .listRowSeparator(.hidden)
                                 }
 
-                                ForEach(section.items.compactMap(\.note)) { note in
+                                let notes = section.items.compactMap(\.note)
+                                let noteIDs = notes.map(\.id)
+                                ForEach(notes) { note in
                                     NoteListRow(note: note)
                                         .listRowSeparator(.hidden)
+                                        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
                                 }
+                                .onMove { store.moveNotes(in: noteIDs, from: $0, to: $1) }
                             } header: {
                                 if showHeaders {
                                     SectionHeader(section: section)
@@ -278,8 +282,10 @@ struct TodoRow: View {
                     .focused($editing)
                     .onSubmit(submit)
 
-                if showFolder && todo.folderID != nil || !todo.tagIDs.isEmpty {
+                let midway = [.blocked, .inProgress, .testing].contains(todo.stage)
+                if showFolder && todo.folderID != nil || !todo.tagIDs.isEmpty || midway {
                     HStack(spacing: 6) {
+                        if midway { StageChip(stage: todo.stage) }
                         if showFolder && todo.folderID != nil {
                             Label(store.folderPath(todo.folderID), systemImage: "folder")
                                 .font(.caption2)
@@ -374,6 +380,13 @@ struct TodoMenuItems: View {
             }
             .disabled(position == siblings.count - 1)
         }
+        Menu("Stage") {
+            ForEach(TodoStage.allCases) { stage in
+                Button(todo.stage == stage ? "✓ \(stage.title)" : stage.title) {
+                    withAnimation { store.setStage(todo.id, stage) }
+                }
+            }
+        }
         Divider()
         OrganizeMenus(ref: .todo(todo.id))
         Button("Turn into Note") {
@@ -404,6 +417,8 @@ struct NoteMenuItems: View {
     }
 }
 
+/// A note in the middle list: one compact line with its title, the start of its text,
+/// colour dots for its labels and the date it was last edited. Drag it to reorder.
 struct NoteListRow: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var state: AppState
@@ -413,45 +428,45 @@ struct NoteListRow: View {
     private var isOpen: Bool { state.openNoteID == note.id }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 9) {
-            Image(systemName: "text.alignleft")
-                .font(.system(size: 10, weight: .bold))
+        let tags = store.tags(for: note.tagIDs)
+        HStack(spacing: 7) {
+            Image(systemName: "note.text")
+                .font(.system(size: 11))
                 .foregroundStyle(Theme.note)
-                .frame(width: 22, height: 22)
-                .background(Theme.note.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(note.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                HStack(spacing: 4) {
-                    Text(note.updatedAt, format: .dateTime.month(.abbreviated).day())
-                    Text(note.preview).lineLimit(1)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                TagChips(ids: note.tagIDs)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 16)
+            Text(note.title)
+                .font(.system(size: 13, weight: isOpen ? .semibold : .medium))
+                .lineLimit(1)
+                .layoutPriority(1)
+            Text(note.preview)
+                .font(.system(size: 12))
                 .foregroundStyle(.tertiary)
-                .padding(.top, 3)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if !tags.isEmpty {
+                HStack(spacing: 3) {
+                    ForEach(tags) { tag in
+                        Circle().fill(tag.color.color).frame(width: 6, height: 6)
+                    }
+                }
+                .help(tags.map(\.name).joined(separator: ", "))
+            }
+            Text(note.updatedAt, format: .dateTime.month(.abbreviated).day())
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
         }
-        .padding(.vertical, 7)
-        .padding(.horizontal, 8)
-        .background(isOpen ? Theme.selection : hovering ? Theme.raisedHover : Theme.raised,
-                    in: RoundedRectangle(cornerRadius: 9))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(isOpen ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.hairline),
-                              lineWidth: isOpen ? 1.2 : 1)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(isOpen ? Theme.selection : hovering ? Theme.raised.opacity(0.7) : .clear)
         )
-        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { state.openNoteID = note.id }
         .contextMenu { NoteMenuItems(note: note) }
+        .help(note.title)
     }
 }
 

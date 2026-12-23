@@ -111,10 +111,17 @@ struct MainArea: View {
             let openID = state.openNoteID.flatMap { id in store.notes.contains { $0.id == id } ? id : nil }
             if state.filter == .bin {
                 BinView()
+            } else if let openID, state.focusMode {
+                NoteDetailView(noteID: openID, compact: false)
+            } else if state.isBoard(state.filter) {
+                // A board needs the width, so an open note takes the whole area, with a Back button.
+                if let openID {
+                    NoteDetailView(noteID: openID, compact: true)
+                } else {
+                    KanbanBoardView()
+                }
             } else if let openID {
-                if state.focusMode {
-                    NoteDetailView(noteID: openID, compact: false)
-                } else if geo.size.width >= Self.wideEnough {
+                if geo.size.width >= Self.wideEnough {
                     // The list's width is the person's choice, as long as the note keeps enough room.
                     let maxList = max(AppState.minListWidth, geo.size.width - AppState.minNoteWidth - ResizeHandle.gutterWidth)
                     HStack(spacing: 0) {

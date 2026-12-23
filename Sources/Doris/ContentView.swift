@@ -86,6 +86,10 @@ struct ContentView: View {
                 SearchField(prompt: state.filter == .bin ? "Search Bin" : "Search", text: $state.search)
                     .frame(maxWidth: 160)
 
+                if state.filter != .bin {
+                    ViewModeToggle()
+                }
+
                 ViewOptionsMenu()
                     .disabled(state.filter == .bin)
             }

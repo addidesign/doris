@@ -50,6 +50,39 @@ struct TodoItem: Identifiable, Codable, Equatable, Filable {
     var completedAt: Date?
     var folderID: UUID?
     var tagIDs: [UUID] = []
+    /// The board column it was last in before Complete. Ticking it done shows it as Complete;
+    /// unticking puts it back here.
+    var status: TodoStage = .backlog
+
+    /// Which board column it's in.
+    var stage: TodoStage { done ? .complete : (status == .complete ? .backlog : status) }
+}
+
+/// The columns of the board, left to right.
+enum TodoStage: String, Codable, CaseIterable, Identifiable {
+    case backlog, blocked, inProgress, testing, complete
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .backlog: return "Backlog"
+        case .blocked: return "Blocked"
+        case .inProgress: return "In Progress"
+        case .testing: return "Testing"
+        case .complete: return "Complete"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .backlog: return "tray"
+        case .blocked: return "exclamationmark.octagon"
+        case .inProgress: return "bolt"
+        case .testing: return "testtube.2"
+        case .complete: return "checkmark.seal"
+        }
+    }
 }
 
 struct Note: Identifiable, Codable, Equatable, Filable {
@@ -96,7 +129,7 @@ struct Note: Identifiable, Codable, Equatable, Filable {
 
 // Files written by version 1 have no folder or label fields, so those are read as optional.
 extension TodoItem {
-    private enum CodingKeys: String, CodingKey { case id, title, done, createdAt, completedAt, folderID, tagIDs }
+    private enum CodingKeys: String, CodingKey { case id, title, done, createdAt, completedAt, folderID, tagIDs, status }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -106,6 +139,7 @@ extension TodoItem {
         completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
         folderID = try c.decodeIfPresent(UUID.self, forKey: .folderID)
         tagIDs = try c.decodeIfPresent([UUID].self, forKey: .tagIDs) ?? []
+        status = (try? c.decodeIfPresent(TodoStage.self, forKey: .status)) ?? .backlog
     }
 }
 
@@ -295,6 +329,13 @@ final class Store: ObservableObject {
         todos = file.todos
         notes = file.notes
         folders = file.folders ?? []
+        // Folders used to be listed A–Z; now they keep the order they're dragged into.
+        // The first time, put them in A–Z order so nothing moves.
+        let orderKey = "foldersInManualOrder"
+        if !UserDefaults.standard.bool(forKey: orderKey) {
+            folders.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            UserDefaults.standard.set(true, forKey: orderKey)
+        }
         tags = file.tags ?? []
         binTodos = file.binTodos ?? []
         binNotes = file.binNotes ?? []
@@ -412,9 +453,9 @@ final class Store: ObservableObject {
         return folders.first { $0.id == id }
     }
 
+    /// Subfolders in the order they were dragged into (new folders go at the bottom).
     func childFolders(of parentID: UUID?) -> [Folder] {
         folders.filter { $0.parentID == parentID }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     func folderTree(parentID: UUID? = nil) -> [FolderNode] {
@@ -474,10 +515,24 @@ final class Store: ObservableObject {
         return !folderAndDescendants(id).contains(parentID)
     }
 
+    /// Puts a folder inside another one (nil = top level), at the bottom of its new parent.
     func moveFolder(_ id: UUID, into parentID: UUID?) {
         guard canMoveFolder(id, into: parentID),
+              let i = folders.firstIndex(where: { $0.id == id }), folders[i].parentID != parentID else { return }
+        var folder = folders.remove(at: i)
+        folder.parentID = parentID
+        folders.append(folder)
+    }
+
+    /// Puts a folder just above or below another one, alongside it (dragging in the sidebar).
+    func placeFolder(_ id: UUID, beside target: UUID, after: Bool) {
+        guard id != target, let parentID = folder(target).map({ $0.parentID }),
+              canMoveFolder(id, into: parentID),
               let i = folders.firstIndex(where: { $0.id == id }) else { return }
-        folders[i].parentID = parentID
+        var folder = folders.remove(at: i)
+        folder.parentID = parentID
+        guard let t = folders.firstIndex(where: { $0.id == target }) else { folders.insert(folder, at: i); return }
+        folders.insert(folder, at: after ? t + 1 : t)
     }
 
     /// Deletes only the folder: its to-dos, notes and subfolders move up to its parent (or the Inbox).
@@ -661,7 +716,7 @@ final class Store: ObservableObject {
         return todoCount + noteCount
     }
 
-    /// Open to-dos (in their manual order) then notes (newest edit first), matching the filter,
+    /// Open to-dos then notes, each in their manual order, matching the filter,
     /// the Show setting and a search.
     func entries(for filter: Filter, showing kind: KindFilter, search: String) -> [Entry] {
         let query = search.trimmingCharacters(in: .whitespaces)
@@ -675,8 +730,7 @@ final class Store: ObservableObject {
             result += filtered(notes, by: filter)
                 .filter { query.isEmpty || $0.ownTitle.localizedCaseInsensitiveContains(query)
                     || $0.body.localizedCaseInsensitiveContains(query) }
-                .sorted { $0.updatedAt > $1.updatedAt }
-                .map(Entry.note)
+                .map(Entry.note)   // the order they're dragged into (new notes go on top)
         }
         return result
     }
@@ -785,6 +839,30 @@ final class Store: ObservableObject {
         return result
     }
 
+    /// Moves a note into a folder (nil = Inbox), at the top of it (dropping it on a folder in the sidebar).
+    func moveNote(_ id: UUID, intoFolder folderID: UUID?) {
+        guard let i = notes.firstIndex(where: { $0.id == id }) else { return }
+        var note = notes.remove(at: i)
+        note.folderID = folderID
+        notes.insert(note, at: 0)
+    }
+
+    /// Reorders notes as shown in the middle list. `groupIDs` is one section in its current order;
+    /// the moved notes swap into the places that section already holds in the full list.
+    func moveNotes(in groupIDs: [UUID], from source: IndexSet, to destination: Int) {
+        var reordered = groupIDs
+        reordered.move(fromOffsets: source, toOffset: destination)
+        let members = Set(groupIDs)
+        let slots = notes.indices.filter { members.contains(notes[$0].id) }
+        guard slots.count == reordered.count else { return }
+        let byID = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
+        var updated = notes
+        for (slot, id) in zip(slots, reordered) {
+            if let item = byID[id] { updated[slot] = item }
+        }
+        notes = updated
+    }
+
     /// Moves a note into another note's place, within the same folder (used while dragging in the sidebar).
     func moveNote(_ id: UUID, to target: UUID) {
         guard let from = notes.firstIndex(where: { $0.id == id }),
@@ -797,6 +875,32 @@ final class Store: ObservableObject {
         guard let i = todos.firstIndex(where: { $0.id == id }) else { return }
         todos[i].done.toggle()
         todos[i].completedAt = todos[i].done ? Date() : nil
+    }
+
+    // MARK: Board
+
+    /// Puts a to-do in a board column. Complete ticks it off; any other column unticks it.
+    func setStage(_ id: UUID, _ stage: TodoStage) {
+        guard let i = todos.firstIndex(where: { $0.id == id }), todos[i].stage != stage else { return }
+        if stage == .complete {
+            todos[i].done = true
+            todos[i].completedAt = Date()
+        } else {
+            todos[i].done = false
+            todos[i].completedAt = nil
+            todos[i].status = stage
+        }
+    }
+
+    /// Moves a to-do to a column: into `target`'s place if given, otherwise to the end of the column.
+    func moveTodo(_ id: UUID, to stage: TodoStage, before target: UUID? = nil) {
+        setStage(id, stage)
+        guard let from = todos.firstIndex(where: { $0.id == id }) else { return }
+        if let target, target != id, let to = todos.firstIndex(where: { $0.id == target }) {
+            todos.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        } else if target == nil, let last = todos.lastIndex(where: { $0.id != id && $0.stage == stage }), last > from {
+            todos.move(fromOffsets: IndexSet(integer: from), toOffset: last + 1)
+        }
     }
 
 
@@ -1073,6 +1177,21 @@ final class AppState: ObservableObject {
     @Published var focusNoteBody = 0
     /// The note being dragged in the sidebar, if any.
     var draggingNoteID: UUID?
+    /// The card being dragged on the board, if any.
+    var draggingTodoID: UUID?
+    /// The folder being dragged in the sidebar, if any.
+    var draggingFolderID: UUID?
+
+    /// Folders and labels shown as a board instead of a list (by their storage key).
+    @Published var boardFilters: Set<String> {
+        didSet { defaults.set(Array(boardFilters), forKey: "boardFilters") }
+    }
+
+    func isBoard(_ filter: Filter) -> Bool { filter != .bin && boardFilters.contains(filter.storageKey) }
+
+    func setBoard(_ on: Bool, for filter: Filter) {
+        if on { boardFilters.insert(filter.storageKey) } else { boardFilters.remove(filter.storageKey) }
+    }
     @Published var search = ""
 
     /// Bumped to ask the list to focus the "add a to-do" field.
@@ -1113,6 +1232,7 @@ final class AppState: ObservableObject {
         sidebarWidth = min(max(width, Self.sidebarWidthRange.lowerBound), Self.sidebarWidthRange.upperBound)
         listWidth = max(CGFloat(defaults.double(forKey: "listWidth")), Self.minListWidth)
         collapsedFolders = Set((defaults.stringArray(forKey: "collapsedFolders") ?? []).compactMap(UUID.init(uuidString:)))
+        boardFilters = Set(defaults.stringArray(forKey: "boardFilters") ?? [])
         filter = Filter(storageKey: defaults.string(forKey: "filter") ?? "all")
         grouping = Grouping(rawValue: defaults.string(forKey: "grouping") ?? "") ?? .folder
         kindFilter = KindFilter(rawValue: defaults.string(forKey: "kindFilter") ?? "") ?? .all

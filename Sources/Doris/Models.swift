@@ -109,10 +109,15 @@ struct Note: Identifiable, Codable, Equatable, Filable {
     /// The first line in full, without Markdown-style markers such as "# " or "- ".
     var firstLine: String? {
         guard let first = lines.first else { return nil }
-        let bare = first.replacingOccurrences(of: #"^(#{1,3}|>|-|☐|☑)\s+"#, with: "", options: .regularExpression)
-            // Formatting markers: **bold**, ==highlight==, ~~strike~~, `code`.
-            .replacingOccurrences(of: #"\*\*|==|~~|`"#, with: "", options: .regularExpression)
+        let bare = Self.plain(first)
         return bare.isEmpty ? first : bare
+    }
+
+    /// A line without its Markdown: list and heading markers, **bold**, ==highlight==, ~~strike~~, `code`.
+    static func plain(_ line: String) -> String {
+        line.replacingOccurrences(of: #"^(#{1,3}|>|-|☐|☑)\s+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\*\*|==|~~|`"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
     }
 
     /// The note's name: its own title, or else the first 15 characters of its first line.
@@ -124,7 +129,10 @@ struct Note: Identifiable, Codable, Equatable, Filable {
     }
 
     /// A line of the text under the title (the first line, when the title came from it, is skipped).
-    var preview: String { (hasOwnTitle ? lines.first : lines.dropFirst().first) ?? "No additional text" }
+    var preview: String {
+        let rest = hasOwnTitle ? Array(lines) : Array(lines.dropFirst())
+        return rest.lazy.map(Self.plain).first { !$0.isEmpty } ?? "No additional text"
+    }
 }
 
 // Files written by version 1 have no folder or label fields, so those are read as optional.
@@ -535,14 +543,25 @@ final class Store: ObservableObject {
         folders.insert(folder, at: after ? t + 1 : t)
     }
 
-    /// Deletes only the folder: its to-dos, notes and subfolders move up to its parent (or the Inbox).
+    /// What deleting a folder takes with it: its subfolders (at every level), and the to-dos
+    /// (open and done) and notes inside the folder or any of them.
+    func folderContents(_ id: UUID) -> (subfolders: Int, todos: Int, notes: Int) {
+        let all = folderAndDescendants(id)
+        let inside: (UUID?) -> Bool = { $0.map(all.contains) ?? false }
+        return (all.count - 1, todos.filter { inside($0.folderID) }.count, notes.filter { inside($0.folderID) }.count)
+    }
+
+    /// Deletes a folder with everything in it. Its subfolders go too; every to-do and note inside
+    /// moves to the Bin, from where it can be restored (to the Inbox, as its folder is gone).
     func deleteFolder(_ id: UUID) {
-        guard let folder = folder(id) else { return }
-        let parent = folder.parentID
-        for i in folders.indices where folders[i].parentID == id { folders[i].parentID = parent }
-        for i in todos.indices where todos[i].folderID == id { todos[i].folderID = parent }
-        for i in notes.indices where notes[i].folderID == id { notes[i].folderID = parent }
-        folders.removeAll { $0.id == id }
+        let doomed = folderAndDescendants(id)
+        let inside: (UUID?) -> Bool = { $0.map(doomed.contains) ?? false }
+        let now = Date()
+        binTodos.insert(contentsOf: todos.filter { inside($0.folderID) }.map { Binned(item: $0, deletedAt: now) }, at: 0)
+        binNotes.insert(contentsOf: notes.filter { inside($0.folderID) }.map { Binned(item: $0, deletedAt: now) }, at: 0)
+        todos.removeAll { inside($0.folderID) }
+        notes.removeAll { inside($0.folderID) }
+        folders.removeAll { doomed.contains($0.id) }
     }
 
     // MARK: Labels
@@ -847,27 +866,12 @@ final class Store: ObservableObject {
         notes.insert(note, at: 0)
     }
 
-    /// Reorders notes as shown in the middle list. `groupIDs` is one section in its current order;
-    /// the moved notes swap into the places that section already holds in the full list.
-    func moveNotes(in groupIDs: [UUID], from source: IndexSet, to destination: Int) {
-        var reordered = groupIDs
-        reordered.move(fromOffsets: source, toOffset: destination)
-        let members = Set(groupIDs)
-        let slots = notes.indices.filter { members.contains(notes[$0].id) }
-        guard slots.count == reordered.count else { return }
-        let byID = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
-        var updated = notes
-        for (slot, id) in zip(slots, reordered) {
-            if let item = byID[id] { updated[slot] = item }
-        }
-        notes = updated
-    }
-
-    /// Moves a note into another note's place, within the same folder (used while dragging in the sidebar).
-    func moveNote(_ id: UUID, to target: UUID) {
+    /// Moves a note into another note's place while it's dragged over it. The sidebar keeps this
+    /// within one folder; the middle list allows any two notes it shows side by side.
+    func moveNote(_ id: UUID, to target: UUID, sameFolderOnly: Bool = true) {
         guard let from = notes.firstIndex(where: { $0.id == id }),
               let to = notes.firstIndex(where: { $0.id == target }),
-              notes[from].folderID == notes[to].folderID else { return }
+              !sameFolderOnly || notes[from].folderID == notes[to].folderID else { return }
         notes.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
     }
 

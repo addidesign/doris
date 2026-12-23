@@ -439,6 +439,7 @@ final class NoteNSTextView: SpellingTextView {
         let found = picture(at: point)
         setHovered(found?.index)
         if let found, onHandle(point, of: found) { NSCursor.resizeLeftRight.set() }
+        else if checkboxIndex(at: point) != nil { NSCursor.pointingHand.set() }
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -605,6 +606,67 @@ final class NoteNSTextView: SpellingTextView {
         didChangeText()
     }
 
+    // MARK: Checkboxes
+
+    /// The ☐ / ☑ characters stay in the text (that's what's saved) but are drawn invisibly;
+    /// Doris draws its own box over each one: a rounded square, with a thin, sharp tick when done.
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        drawCheckboxes(in: dirtyRect)
+    }
+
+    static let checkboxSize: CGFloat = 15
+
+    private func drawCheckboxes(in dirtyRect: NSRect) {
+        guard let layout = layoutManager, let container = textContainer else { return }
+        let s = string as NSString
+        guard s.length > 0 else { return }
+        let origin = textContainerOrigin
+        let visible = dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let glyphs = layout.glyphRange(forBoundingRect: visible, in: container)
+        let chars = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let capHeight = NoteStyler.baseFont.capHeight
+        let accent = Theme.nsAccent
+
+        var index = chars.location
+        while index < NSMaxRange(chars) {
+            let lineRange = s.lineRange(for: NSRange(location: index, length: 0))
+            defer { index = NSMaxRange(lineRange) }
+            let c = s.character(at: lineRange.location)
+            guard c == Self.unchecked || c == Self.checked else { continue }
+
+            let glyph = layout.glyphIndexForCharacter(at: lineRange.location)
+            let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let baseline = fragment.minY + layout.location(forGlyphAt: glyph).y
+            let x = fragment.minX + layout.location(forGlyphAt: glyph).x
+            let size = Self.checkboxSize
+            // Centred on the text's capital letters, in a flipped view.
+            let box = NSRect(x: origin.x + x + 1, y: origin.y + baseline - capHeight / 2 - size / 2,
+                             width: size, height: size)
+            let path = NSBezierPath(roundedRect: box.insetBy(dx: 0.6, dy: 0.6), xRadius: 4, yRadius: 4)
+            path.lineWidth = 1.2
+
+            if c == Self.checked {
+                accent.withAlphaComponent(0.16).setFill()
+                path.fill()
+                accent.setStroke()
+                path.stroke()
+                let tick = NSBezierPath()
+                tick.move(to: NSPoint(x: box.minX + size * 0.26, y: box.minY + size * 0.52))
+                tick.line(to: NSPoint(x: box.minX + size * 0.43, y: box.minY + size * 0.69))
+                tick.line(to: NSPoint(x: box.minX + size * 0.75, y: box.minY + size * 0.31))
+                tick.lineWidth = 1.4
+                tick.lineJoinStyle = .miter
+                tick.lineCapStyle = .square
+                accent.setStroke()
+                tick.stroke()
+            } else {
+                NSColor.secondaryLabelColor.setStroke()
+                path.stroke()
+            }
+        }
+    }
+
     // MARK: Clicking
 
     override func mouseDown(with event: NSEvent) {
@@ -655,7 +717,7 @@ final class NoteNSTextView: SpellingTextView {
             let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
             let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
                 .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-                .insetBy(dx: -3, dy: -2)
+                .insetBy(dx: -6, dy: -4)
             if rect.contains(point) { return index }
         }
         return nil
@@ -939,8 +1001,9 @@ final class NoteEditorCoordinator: NSObject, NSTextViewDelegate {
         var list: [SlashCommand] = [
             SlashCommand(id: "todo", title: "Make To-Do", subtitle: "Turn this line into a to-do",
                          symbol: "checklist", keywords: ["todo", "task", "send"]) { $0.sendLineToTodos() },
-            SlashCommand(id: "check", title: "Checkbox", subtitle: "☐ Click it to tick it off",
-                         symbol: "checkmark.square", keywords: ["checkbox", "check", "box"]) { $0.setLinePrefix("☐ ") },
+            SlashCommand(id: "check", title: "Checkbox List", subtitle: "☐ Tick items off; done ones are struck through",
+                         symbol: "checklist",
+                         keywords: ["checklist", "checkbox", "check", "box", "list", "tasks"]) { $0.setLinePrefix("☐ ") },
             SlashCommand(id: "h1", title: "Heading 1", subtitle: "Big section heading",
                          symbol: "textformat.size.larger", keywords: ["h1", "heading", "title"]) { $0.setLinePrefix("# ") },
             SlashCommand(id: "h2", title: "Heading 2", subtitle: "Medium heading",
@@ -1009,6 +1072,13 @@ enum NoteStyler {
     static let bodySize: CGFloat = 14
     static let lineSpacing: CGFloat = 5
     static let baseFont = NSFont.systemFont(ofSize: bodySize)
+    /// The checkbox character itself is invisible (the text view draws the box over it), with extra
+    /// spacing after it so the drawn box and a gap fit before the text.
+    static let checkboxCharacter: [NSAttributedString.Key: Any] = {
+        let advance = ("☐" as NSString).size(withAttributes: [.font: baseFont]).width
+        return [.foregroundColor: NSColor.clear, .strikethroughStyle: 0,
+                .kern: max(0, NoteNSTextView.checkboxSize + 4 - advance)]
+    }()
 
     // Inline formatting, all within one line: **bold**, _italic_, ==highlight==, ~~strikethrough~~, `code`.
     private static let boldPattern = try! NSRegularExpression(pattern: #"\*\*(?=\S)(.+?)(?<=\S)\*\*"#)
@@ -1124,12 +1194,13 @@ enum NoteStyler {
                        .font: NSFontManager.shared.convert(baseFont, toHaveTrait: .italicFontMask)])
                 dimPrefix(2)
             } else if text.hasPrefix("☑ ") {
-                style([.foregroundColor: NSColor.secondaryLabelColor,
-                       .strikethroughStyle: NSUnderlineStyle.single.rawValue])
-                style([.foregroundColor: Theme.nsAccent, .strikethroughStyle: 0],
-                      NSRange(location: line.location, length: 1))
+                style([.foregroundColor: NSColor.secondaryLabelColor])
+                // Struck through from the text itself, not the space after the box.
+                style([.strikethroughStyle: NSUnderlineStyle.single.rawValue],
+                      NSRange(location: line.location + 2, length: max(0, line.length - 2)))
+                style(Self.checkboxCharacter, NSRange(location: line.location, length: 1))
             } else if text.hasPrefix("☐ ") {
-                style([.foregroundColor: NSColor.secondaryLabelColor], NSRange(location: line.location, length: 1))
+                style(Self.checkboxCharacter, NSRange(location: line.location, length: 1))
             } else if text.hasPrefix("- ") {
                 style([.foregroundColor: Theme.nsAccent], NSRange(location: line.location, length: 1))
             } else if text.hasPrefix("─") {

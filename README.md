@@ -46,7 +46,8 @@ There are no separate to-do and note sections: any folder can hold both. The sid
 - Drag the thin bar on the sidebar's edge to resize it; it lights up when you hover it. Double-click it for the standard width; drag it very narrow to collapse the sidebar. When a note is open beside the list, the list's edge has the same bar. Doris remembers both widths and which folders you've opened or closed.
 
 - Folders (and the Inbox) open in the sidebar to show their subfolders, then their open to-dos and notes. Click a note to open it, or a to-do to jump to it in the list; click a to-do's circle to tick it off.
-- Drag notes up and down in the sidebar to put them in your own order (new notes go on top). Hover a note in the sidebar and click its **×** to move it straight to the Bin, without being asked.
+- Drag notes up and down in the sidebar or the list to put them in your own order (new notes go on top). The sidebar and the list share that order. Drop a note on a folder in the sidebar (or the Inbox) to move it there. Hover a note in the sidebar and click its **×** to move it straight to the Bin, without being asked.
+- Drag folders in the sidebar too. Drop one on the top or bottom edge of another folder to put it above or below that folder (a line shows where), or in the middle to put it inside (the folder lights up). Drop it on the Inbox to take it back to the top level. Folders keep the order you drag them into; new ones go at the bottom.
 - Right-click almost anywhere in the sidebar or the list for **New To-Do**, **New Note** and **New Folder**, plus **New Subfolder** when you click on a folder or something in one. On a folder, the Inbox or a label, the new item goes there. On a to-do or note, it goes in the same folder with the same labels, and a new to-do lands right below the one you clicked. On a section heading, it goes in that section. On empty space, it goes into whatever the list is showing. Folders' menus also have rename, move and delete.
 - Add to-dos right in the list: click **+ Add to-do** at the end of a section, or press **Return** on a to-do to start a new one below it. Return on an empty to-do stops; a to-do left empty disappears.
 - Drag to-dos to reorder them (grab the ≡ handle that appears on hover), or right-click → **Move Up** / **Move Down**.
@@ -56,9 +57,10 @@ There are no separate to-do and note sections: any folder can hold both. The sid
 - The expand button on an open note (or ⇧⌘F) switches to **focus mode**: just the note, in a centered column. Press Esc or the button again to leave.
 - Right-click a to-do to **Turn into Note**, or a note to **Turn into To-Do**. A note's first line becomes the to-do; any other text stays behind as a note, so nothing is lost.
 
-- **Folders** can contain subfolders. Click **+** next to Folders to add one. Right-click a folder to add a subfolder, rename it, move it or delete it. Deleting a folder keeps its contents: they move up to the parent folder, or to the Inbox.
+- **Folders** can contain subfolders. Click **+** next to Folders to add one. Right-click a folder to add a subfolder, rename it, move it or delete it. Deleting a folder deletes everything in it: its subfolders go too, and every to-do and note inside moves to the Bin. Doris asks first and says how much is inside. Items restored from the Bin go back to the Inbox, since their folder is gone.
 - **Labels** have colors, and an item can have several. Click **+** next to Labels to add one.
-- Click a folder or label in the sidebar to show only those items. New to-dos and notes go into the selected folder, or get the selected label.
+- Click a folder (or the Inbox) in the sidebar to open its most recently edited note, counting notes in its subfolders, with the folder's items listed beside it. A folder shown as a board, or with only to-dos showing, just shows its items. Click a label to show only those items.
+- New to-dos and notes go into the selected folder, or get the selected label.
 - Lists are split into sections by folder. Use the split button to group by label instead, or not at all.
 - To change an item's folder or labels, right-click it. You can also use the ••• button on a to-do, or the bar above the note editor.
 
@@ -101,7 +103,7 @@ Type `/` in a note to open the command menu. Keep typing to filter it, use ↑ �
 | Command | What it does |
 |---|---|
 | `/todo` | Makes the current line a to-do, in the note's folder and with its labels |
-| `/checkbox` | ☐ checkbox line (click the box to tick it) |
+| `/checklist` (or `/checkbox`) | ☐ Checkbox list. Click a box to tick it: the item is struck through. Return adds the next box, Return on an empty one ends the list |
 | `/h1` `/h2` `/h3` | Headings |
 | `/bullet` `/numbered` | Lists (Return continues the list, Return on an empty item ends it) |
 | `/quote` | Quote |

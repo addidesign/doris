@@ -79,7 +79,7 @@ struct LibrarySidebar: View {
             Button("Delete", role: .destructive) { deleteFolder(folder) }
             Button("Cancel", role: .cancel) {}
         } message: { folder in
-            Text("Its to-dos, notes and subfolders won't be deleted. They move to \(store.folderPath(folder.parentID)).")
+            Text(deleteMessage(folder))
         }
         .alert("Delete label “\(deletingTag?.name ?? "")”?",
                isPresented: isPresent($deletingTag), presenting: deletingTag) { tag in
@@ -215,10 +215,29 @@ struct LibrarySidebar: View {
     }
 
     private func deleteFolder(_ folder: Folder) {
-        if state.filter == .folder(folder.id) {
+        let doomed = store.folderAndDescendants(folder.id)
+        if case .folder(let id) = state.filter, doomed.contains(id) {
             state.filter = folder.parentID.map(Filter.folder) ?? .all
         }
+        if let open = state.openNoteID, let note = store.notes.first(where: { $0.id == open }),
+           let folderID = note.folderID, doomed.contains(folderID) {
+            state.openNoteID = nil
+        }
         store.deleteFolder(folder.id)
+    }
+
+    private func deleteMessage(_ folder: Folder) -> String {
+        let c = store.folderContents(folder.id)
+        func count(_ n: Int, _ word: String) -> String? { n == 0 ? nil : "\(n) \(word)\(n == 1 ? "" : "s")" }
+        let items = [count(c.todos, "to-do"), count(c.notes, "note")].compactMap { $0 }
+        let subfolders = count(c.subfolders, "subfolder")
+        if items.isEmpty && subfolders == nil { return "The folder is empty." }
+        var parts: [String] = []
+        if let subfolders { parts.append("Its \(subfolders) will be deleted too.") }
+        if !items.isEmpty {
+            parts.append("The \(items.joined(separator: " and ")) inside move to the Bin, where you can restore them to the Inbox.")
+        }
+        return parts.joined(separator: " ")
     }
 
     private func isPresent<T>(_ value: Binding<T?>) -> Binding<Bool> {
@@ -271,6 +290,7 @@ struct SidebarRail: View {
         let selected = state.filter == filter
         return Button {
             state.filter = filter
+            state.openNoteID = state.latestNote(in: filter, store: store)
         } label: {
             ZStack {
                 Image(systemName: symbol)
@@ -697,8 +717,8 @@ extension AppState {
     func select(_ selection: SidebarSelection, store: Store) {
         switch selection {
         case .filter(let filter):
-            openNoteID = nil
             self.filter = filter
+            openNoteID = latestNote(in: filter, store: store)
         case .note(let id):
             reveal(folderID: store.notes.first { $0.id == id }?.folderID, store: store)
             openNoteID = id
@@ -707,6 +727,19 @@ extension AppState {
             openNoteID = nil
             revealTodoID = id
         }
+    }
+
+    /// Clicking a folder (or the Inbox) opens its most recently edited note, including notes in its
+    /// subfolders. Not on a board, when only to-dos are shown, or for All and labels.
+    func latestNote(in filter: Filter, store: Store) -> UUID? {
+        switch filter {
+        case .folder, .unfiled: break
+        default: return nil
+        }
+        guard !isBoard(filter), kindFilter != .todos else { return nil }
+        return store.entries(for: filter, showing: .notes, search: "")
+            .compactMap(\.note)
+            .max { $0.updatedAt < $1.updatedAt }?.id
     }
 
     /// Switch to the item's folder unless the current view already shows it.
@@ -754,6 +787,8 @@ struct SidebarRowStyle: ViewModifier {
 struct NoteReorderDrop: DropDelegate {
     static let prefix = "doris-note:"
     let target: UUID
+    /// The sidebar only reorders within a folder; the middle list reorders across what it shows.
+    var sameFolderOnly = true
     let store: Store
     let state: AppState
 
@@ -764,7 +799,9 @@ struct NoteReorderDrop: DropDelegate {
 
     func dropEntered(info: DropInfo) {
         guard let dragged = state.draggingNoteID, dragged != target else { return }
-        withAnimation(.easeInOut(duration: 0.15)) { store.moveNote(dragged, to: target) }
+        withAnimation(.easeInOut(duration: 0.15)) {
+            store.moveNote(dragged, to: target, sameFolderOnly: sameFolderOnly)
+        }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }

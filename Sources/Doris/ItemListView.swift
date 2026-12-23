@@ -60,14 +60,11 @@ struct ItemListView: View {
                                         .listRowSeparator(.hidden)
                                 }
 
-                                let notes = section.items.compactMap(\.note)
-                                let noteIDs = notes.map(\.id)
-                                ForEach(notes) { note in
+                                ForEach(section.items.compactMap(\.note)) { note in
                                     NoteListRow(note: note)
                                         .listRowSeparator(.hidden)
                                         .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
                                 }
-                                .onMove { store.moveNotes(in: noteIDs, from: $0, to: $1) }
                             } header: {
                                 if showHeaders {
                                     SectionHeader(section: section)
@@ -465,6 +462,15 @@ struct NoteListRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { state.openNoteID = note.id }
+        // Drag onto another note to reorder (the others move aside as you go),
+        // or onto a folder in the sidebar to move it there.
+        .onDrag {
+            state.draggingFolderID = nil
+            state.draggingNoteID = note.id
+            return NSItemProvider(object: (NoteReorderDrop.prefix + note.id.uuidString) as NSString)
+        }
+        .onDrop(of: [.text], delegate: NoteReorderDrop(target: note.id, sameFolderOnly: false,
+                                                       store: store, state: state))
         .contextMenu { NoteMenuItems(note: note) }
         .help(note.title)
     }

@@ -1191,10 +1191,29 @@ final class AppState: ObservableObject {
         didSet { defaults.set(Array(boardFilters), forKey: "boardFilters") }
     }
 
-    func isBoard(_ filter: Filter) -> Bool { filter != .bin && boardFilters.contains(filter.storageKey) }
+    /// Folders and labels switched back to a list while new views open as boards (Settings → General).
+    @Published var listFilters: Set<String> {
+        didSet { defaults.set(Array(listFilters), forKey: "listFilters") }
+    }
+
+    /// Settings → General: whether folders and labels open as a board unless switched to a list.
+    var boardsByDefault: Bool { defaults.string(forKey: AppSettings.defaultLayoutKey) == "board" }
+
+    func isBoard(_ filter: Filter) -> Bool {
+        guard filter != .bin else { return false }
+        let key = filter.storageKey
+        return boardFilters.contains(key) || (boardsByDefault && !listFilters.contains(key))
+    }
 
     func setBoard(_ on: Bool, for filter: Filter) {
-        if on { boardFilters.insert(filter.storageKey) } else { boardFilters.remove(filter.storageKey) }
+        let key = filter.storageKey
+        if on {
+            boardFilters.insert(key)
+            listFilters.remove(key)
+        } else {
+            boardFilters.remove(key)
+            if boardsByDefault { listFilters.insert(key) }
+        }
     }
     @Published var search = ""
 
@@ -1237,8 +1256,20 @@ final class AppState: ObservableObject {
         listWidth = max(CGFloat(defaults.double(forKey: "listWidth")), Self.minListWidth)
         collapsedFolders = Set((defaults.stringArray(forKey: "collapsedFolders") ?? []).compactMap(UUID.init(uuidString:)))
         boardFilters = Set(defaults.stringArray(forKey: "boardFilters") ?? [])
+        listFilters = Set(defaults.stringArray(forKey: "listFilters") ?? [])
         filter = Filter(storageKey: defaults.string(forKey: "filter") ?? "all")
         grouping = Grouping(rawValue: defaults.string(forKey: "grouping") ?? "") ?? .folder
         kindFilter = KindFilter(rawValue: defaults.string(forKey: "kindFilter") ?? "") ?? .all
+        // Settings → General's default layout lives in UserDefaults; redraw when it changes.
+        lastBoardsByDefault = boardsByDefault
+        layoutObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.boardsByDefault != self.lastBoardsByDefault else { return }
+            self.lastBoardsByDefault = self.boardsByDefault
+            self.objectWillChange.send()
+        }
     }
+
+    private var lastBoardsByDefault = false
+    private var layoutObserver: NSObjectProtocol?
 }

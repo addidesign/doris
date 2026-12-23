@@ -62,12 +62,14 @@ struct NoteEditor: View {
     var onEscape: () -> Bool = { false }
 
     @StateObject private var menu = SlashMenuModel()
+    @AppStorage(AppSettings.noteFontSizeKey) private var fontSize = AppSettings.defaultNoteFontSize
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 NoteTextView(store: store, noteID: noteID, text: store.bodyBinding(noteID),
-                             menu: menu, autoFocus: autoFocus, focusToken: focusToken, onEscape: onEscape)
+                             menu: menu, autoFocus: autoFocus, focusToken: focusToken, fontSize: fontSize,
+                             onEscape: onEscape)
 
                 if store.notes.first(where: { $0.id == noteID })?.body.isEmpty ?? true {
                     Text("Start typing, or type / for commands")
@@ -171,6 +173,7 @@ struct NoteTextView: NSViewRepresentable {
     let menu: SlashMenuModel
     let autoFocus: Bool
     let focusToken: Int
+    let fontSize: Double
     let onEscape: () -> Bool
 
     /// Space around the text. The note's header lines up with it.
@@ -244,6 +247,13 @@ struct NoteTextView: NSViewRepresentable {
                 textView.window?.makeFirstResponder(textView)
                 textView.setSelectedRange(NSRange(location: 0, length: 0))
             }
+        }
+        // Settings → General changed the text size: restyle at the new size.
+        if fontSize != context.coordinator.fontSize, let textView = context.coordinator.textView {
+            context.coordinator.fontSize = fontSize
+            textView.font = NoteStyler.baseFont
+            NoteStyler.apply(to: textView)
+            textView.needsDisplay = true
         }
         guard let textView = context.coordinator.textView, let storage = textView.textStorage,
               NoteImages.body(from: storage) != text else { return }
@@ -615,7 +625,7 @@ final class NoteNSTextView: SpellingTextView {
         drawCheckboxes(in: dirtyRect)
     }
 
-    static let checkboxSize: CGFloat = 15
+    static var checkboxSize: CGFloat { (NoteStyler.bodySize + 1).rounded() }
 
     private func drawCheckboxes(in dirtyRect: NSRect) {
         guard let layout = layoutManager, let container = textContainer else { return }
@@ -730,6 +740,7 @@ final class NoteEditorCoordinator: NSObject, NSTextViewDelegate {
     var parent: NoteTextView
     weak var textView: NSTextView?
     var focusToken = 0
+    var fontSize = AppSettings.noteFontSize
 
     /// Range of the "/word" being typed.
     private var tokenRange: NSRange?
@@ -1068,17 +1079,18 @@ final class NoteEditorCoordinator: NSObject, NSTextViewDelegate {
 
 /// Styles headings, quotes, checkboxes and code while keeping the note as plain text.
 enum NoteStyler {
-    /// Body text size, and the extra space between lines (on top of the font's own line height).
-    static let bodySize: CGFloat = 14
-    static let lineSpacing: CGFloat = 5
-    static let baseFont = NSFont.systemFont(ofSize: bodySize)
+    /// Body text size (Settings → General, 14 to start with), and the extra space between lines
+    /// (on top of the font's own line height). Headings and code scale with the body size.
+    static var bodySize: CGFloat { AppSettings.noteFontSize }
+    static var lineSpacing: CGFloat { (bodySize * 0.36).rounded() }
+    static var baseFont: NSFont { NSFont.systemFont(ofSize: bodySize) }
     /// The checkbox character itself is invisible (the text view draws the box over it), with extra
     /// spacing after it so the drawn box and a gap fit before the text.
-    static let checkboxCharacter: [NSAttributedString.Key: Any] = {
+    static var checkboxCharacter: [NSAttributedString.Key: Any] {
         let advance = ("☐" as NSString).size(withAttributes: [.font: baseFont]).width
         return [.foregroundColor: NSColor.clear, .strikethroughStyle: 0,
                 .kern: max(0, NoteNSTextView.checkboxSize + 4 - advance)]
-    }()
+    }
 
     // Inline formatting, all within one line: **bold**, _italic_, ==highlight==, ~~strikethrough~~, `code`.
     private static let boldPattern = try! NSRegularExpression(pattern: #"\*\*(?=\S)(.+?)(?<=\S)\*\*"#)
@@ -1178,16 +1190,16 @@ enum NoteStyler {
             if text.hasPrefix("```") || inCode { codeLines.append(line) }
             if text.hasPrefix("```") {
                 inCode.toggle()
-                style([.font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
+                style([.font: NSFont.monospacedSystemFont(ofSize: bodySize - 1, weight: .regular),
                        .foregroundColor: NSColor.tertiaryLabelColor])
             } else if inCode {
-                style([.font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)])
+                style([.font: NSFont.monospacedSystemFont(ofSize: bodySize - 1, weight: .regular)])
             } else if text.hasPrefix("# ") {
-                style([.font: Theme.roundedFont(size: 24, weight: .bold)]); dimPrefix(2)
+                style([.font: Theme.roundedFont(size: bodySize + 10, weight: .bold)]); dimPrefix(2)
             } else if text.hasPrefix("## ") {
-                style([.font: Theme.roundedFont(size: 19, weight: .bold)]); dimPrefix(3)
+                style([.font: Theme.roundedFont(size: bodySize + 5, weight: .bold)]); dimPrefix(3)
             } else if text.hasPrefix("### ") {
-                style([.font: Theme.roundedFont(size: 16, weight: .semibold),
+                style([.font: Theme.roundedFont(size: bodySize + 2, weight: .semibold),
                        .foregroundColor: Theme.nsAccent]); dimPrefix(4)
             } else if text.hasPrefix("> ") {
                 style([.foregroundColor: NSColor.secondaryLabelColor,

@@ -7,8 +7,24 @@ struct NoteDetailView: View {
     let noteID: UUID
     /// In a narrow window the note replaces the list, so it gets a Back button instead of Close.
     let compact: Bool
+    /// The AI chat beside the note (⇧⌘J). Stays open or closed for every note until toggled.
+    @AppStorage("noteChatOpen") private var chatOpen = false
 
     var body: some View {
+        HStack(spacing: 0) {
+            note
+            if chatOpen {
+                Theme.hairline.frame(width: 1)
+                NoteChatPanel(chat: NoteChats.shared.chat(for: noteID)) { chatOpen = false }
+                    .frame(width: compact ? 280 : 330)
+            }
+        }
+        .background(Theme.editor)
+        .id(noteID)
+        .onDisappear { if state.focusNoteID == noteID { state.focusNoteID = nil } }
+    }
+
+    private var note: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Button(action: close) {
@@ -35,6 +51,16 @@ struct NoteDetailView: View {
                 .help("Move to another folder")
 
                 Spacer(minLength: 0)
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { chatOpen.toggle() }
+                } label: {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(chatOpen ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(.secondary))
+                }
+                .buttonStyle(.borderless)
+                .keyboardShortcut("j", modifiers: [.command, .shift])
+                .help(chatOpen ? "Close the AI chat (⇧⌘J)" : "Chat about this note with Claude or ChatGPT (⇧⌘J)")
 
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { state.focusMode.toggle() }
@@ -82,9 +108,6 @@ struct NoteDetailView: View {
             .frame(maxWidth: state.focusMode ? 720 : .infinity)
             .frame(maxWidth: .infinity)
         }
-        .background(Theme.editor)
-        .id(noteID)
-        .onDisappear { if state.focusNoteID == noteID { state.focusNoteID = nil } }
     }
 
     /// A new note without a title starts in its title field; otherwise the cursor goes in the text.

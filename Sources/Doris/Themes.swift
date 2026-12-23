@@ -151,38 +151,7 @@ struct ThemedRoot<Content: View>: View {
     }
 }
 
-// MARK: - Themes window
-
-/// A small floating window with every theme. Click one to apply it straight away; the window
-/// stays open so you can try several.
-final class ThemePickerController: NSObject, NSWindowDelegate {
-    private var panel: NSPanel?
-
-    func show() {
-        let panel = self.panel ?? makePanel()
-        self.panel = panel
-        if !panel.isVisible { panel.center() }
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
-    }
-
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 452, height: 520),
-                            styleMask: [.titled, .closable, .resizable, .utilityWindow, .fullSizeContentView],
-                            backing: .buffered, defer: false)
-        panel.title = "Themes"
-        panel.titlebarAppearsTransparent = true
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 320, height: 300)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView: ThemePickerView())
-        panel.setFrameAutosaveName("DorisThemes")
-        return panel
-    }
-}
+// MARK: - Theme picker (Settings → Appearance)
 
 struct ThemePickerView: View {
     @ObservedObject private var manager = ThemeManager.shared
@@ -210,9 +179,7 @@ struct ThemePickerView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 30)
-                .padding(.bottom, 16)
+                .padding(16)
             }
             .onAppear { proxy.scrollTo(current.id, anchor: .center) }
         }

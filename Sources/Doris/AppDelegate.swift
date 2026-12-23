@@ -14,7 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var hotKey: HotKey?
     private var quickNoteHotKey: HotKey?
     private lazy var quickNote = QuickNotePanelController(store: store)
-    private let themePicker = ThemePickerController()
     private lazy var miniIcon = MiniIconController(store: store,
                                                    onOpen: { [weak self] in self?.showWindow() },
                                                    menu: { [weak self] in self?.miniIconMenu() ?? NSMenu() })
@@ -244,7 +243,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         addToggle(to: menu, title: "Launch at Login", on: SMAppService.mainApp.status == .enabled, action: #selector(toggleLaunchAtLogin))
 
         menu.addItem(.separator())
-        for (title, action) in [("Themes…", #selector(showThemes)),
+        for (title, action) in [("Settings…", #selector(showSettings)),
+                                ("Themes…", #selector(showThemes)),
                                 ("Restore from Backup…", #selector(restoreFromBackup)),
                                 ("Open Backups Folder", #selector(openBackupsFolder))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -330,7 +330,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func toggleQuickNote() { quickNote.toggle() }
-    @objc func showThemes() { themePicker.show() }
+    @objc func showThemes() { SettingsController.shared.show(tab: .appearance) }
+    @objc func showSettings() { SettingsController.shared.show() }
 
     // MARK: Backups
 
@@ -398,6 +399,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         let appMenu = submenu(in: mainMenu, title: "Doris")
         appMenu.addItem(withTitle: "About Doris", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(item("Settings…", #selector(showSettings), ","))
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Doris", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit Doris", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

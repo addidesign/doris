@@ -32,6 +32,26 @@ Use the list / board switch in the header (or View → Show as Board, ⌥⌘2) t
 - In the list, to-dos that are Blocked, In Progress or Testing show a small coloured label, and right-click → **Stage** moves them between columns.
 - Notes aren't on the board. Opening one from the sidebar shows it full width, with a Back button to the board.
 
+## Settings
+
+**Doris → Settings…** (⌘,), or Settings… in the menu bar icon's menu, has three tabs:
+
+- **General:** the text size for notes (headings, code and checkboxes scale with it), whether folders and labels open as a list or a board until you switch one yourself, showing completed to-dos, and spelling.
+- **Appearance:** the themes (also View → Themes…, ⌥⌘T, or the palette button).
+- **AI:** connect Claude or ChatGPT (below).
+
+## Chatting with Claude or ChatGPT about a note
+
+1. In Settings → AI, paste an API key: from Anthropic for Claude (platform.claude.com → API keys) or from OpenAI for ChatGPT (platform.openai.com → API keys; a ChatGPT Plus or Pro subscription doesn't include API access). **Test Connection** checks the key and lists the models it can use. Choose which one to chat with at the top.
+2. Open a note and click ✦ in the bar above it (or press ⇧⌘J). A chat panel opens beside the note.
+3. Ask about the note, or ask for a change ("tidy this up", "turn it into a checklist"). Changes come back as a card: **Apply** replaces the note's text with the new version, **Undo** puts it back, **Show** previews it, **Copy** copies it. Nothing changes until you click Apply.
+
+The model sees the note's current text, its title and folder each time you send a message, so edits you make in between are included. It can't see pictures. Each note keeps its own chat until you quit Doris (chats aren't saved); ↺ starts a new one.
+
+The note's text and your messages are sent to Anthropic or OpenAI. Keys are stored in your Mac's keychain, not in Doris's data. Because Doris isn't signed with a developer certificate, macOS may ask for your password the first time a rebuilt Doris reads the key; choose **Always Allow**.
+
+Claude uses `claude-opus-5-5` unless you pick another model; ChatGPT uses `gpt-5` unless you pick another.
+
 ## Themes
 
 Click the palette button in the header (or View → Themes…, ⌥⌘T) to open the Themes window. Click a theme to apply it straight away; the window stays open so you can try a few. There are 28 themes: 27 dark and one light (Paper). Doris remembers your choice.
@@ -132,6 +152,8 @@ A command also works mid-line after a space, e.g. `Call the bank /todo`. Notes a
 | ⌘1 / ⌘2 / ⌘3 | Show to-dos and notes / only to-dos / only notes |
 | ⇧⌘T | Turn Always on Top on or off |
 | ⇧⌘M | Shrink to the corner icon |
+| ⇧⌘J | Open or close the AI chat beside a note |
+| ⌘, | Settings |
 | ⌥⌘T | Themes |
 | ⌥⌘1 / ⌥⌘2 | Show as list / as board |
 | ⌘W | Hide the window |

@@ -32,6 +32,10 @@ Use the list / board switch in the header (or View → Show as Board, ⌥⌘2) t
 - In the list, to-dos that are Blocked, In Progress or Testing show a small coloured label, and right-click → **Stage** moves them between columns.
 - Notes aren't on the board. Opening one from the sidebar shows it full width, with a Back button to the board.
 
+## Docking to the side of the screen
+
+The small screen icons in the toolbar dock the window to the right-hand side of the screen, full height (between the menu bar and the Dock), at **a quarter** (⌃⌥⌘4), **a third** (⌃⌥⌘3), **half** (⌃⌥⌘2) or **two thirds** (⌃⌥⌘6) of the screen's width. They're also in the View menu. The icon of the size you're docked at is lit; click it again to put the window back where it was. Moving or resizing the window by hand ends the docking. On a small screen the window won't go narrower than its minimum width.
+
 ## Settings
 
 **Doris → Settings…** (⌘,), or Settings… in the menu bar icon's menu, has three tabs:
@@ -186,6 +190,7 @@ A command also works mid-line after a space, e.g. `Call the bank /todo`. Notes a
 | ⌘1 / ⌘2 / ⌘3 | Show to-dos and notes / only to-dos / only notes |
 | ⇧⌘T | Turn Always on Top on or off |
 | ⇧⌘M | Shrink to the corner icon |
+| ⌃⌥⌘4 / 3 / 2 / 6 | Dock to the right at a quarter / a third / half / two thirds of the screen |
 | ⇧⌘J | Open or close the AI chat beside a note |
 | ⌘, | Settings |
 | ⌥⌘T | Themes |

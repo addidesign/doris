@@ -94,6 +94,8 @@ struct ContentView: View {
                     .disabled(state.filter == .bin)
             }
 
+            DockButtons()
+
             Button {
                 NSApp.sendAction(#selector(AppDelegate.showThemes), to: nil, from: nil)
             } label: {

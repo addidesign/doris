@@ -108,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         )
         window.center()
         window.setFrameAutosaveName("DorisMainWindow")
+        WindowDocker.shared.attach(to: window)
     }
 
     /// On a board there's no text field to type in, so macOS would put the cursor in the search box
@@ -332,6 +333,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func toggleQuickNote() { quickNote.toggle() }
     @objc func showThemes() { SettingsController.shared.show(tab: .appearance) }
     @objc func showSettings() { SettingsController.shared.show() }
+    @objc func dockWindow(_ sender: NSMenuItem) {
+        if let width = sender.representedObject as? DockWidth { WindowDocker.shared.toggle(width) }
+    }
 
     // MARK: Backups
 
@@ -470,6 +474,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         viewMenu.addItem(item("Bin", #selector(showBin), "b", [.command, .shift]))
         viewMenu.addItem(item("Toggle Always on Top", #selector(toggleAlwaysOnTop), "t", [.command, .shift]))
         viewMenu.addItem(item("Shrink to Corner Icon", #selector(enterMiniMode), "m", [.command, .shift]))
+        for width in DockWidth.allCases {
+            let dock = item(width.menuTitle,
+                            #selector(dockWindow(_:)), width.key, [.command, .option, .control])
+            dock.representedObject = width
+            viewMenu.addItem(dock)
+        }
         viewMenu.addItem(.separator())
         viewMenu.addItem(item("Themes…", #selector(showThemes), "t", [.command, .option]))
 

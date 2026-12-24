@@ -329,6 +329,16 @@ final class NoteNSTextView: SpellingTextView {
 
     override func paste(_ sender: Any?) {
         let pasteboard = NSPasteboard.general
+        // A pasted Markdown table becomes a table, and picture lines copied from a note become pictures.
+        if let copied = pasteboard.string(forType: .string), let imagesURL,
+           NoteTable.block.firstMatch(in: copied, range: NSRange(location: 0, length: (copied as NSString).length)) != nil
+            || NoteImages.imageLine.firstMatch(in: copied, range: NSRange(location: 0, length: (copied as NSString).length)) != nil {
+            let converted = NoteImages.attributed(body: copied, imagesURL: imagesURL)
+            let range = selectedRange()
+            replaceFormatted(range, with: converted)
+            setSelectedRange(NSRange(location: range.location + converted.length, length: 0))
+            return
+        }
         // Pasting a web address over selected text turns the text into a link.
         if selectedRange().length > 0, let copied = pasteboard.string(forType: .string),
            let url = Self.webAddress(copied), !(string as NSString).substring(with: selectedRange()).contains("\n") {
@@ -458,12 +468,15 @@ final class NoteNSTextView: SpellingTextView {
         let point = convert(event.locationInWindow, from: nil)
         let found = picture(at: point)
         setHovered(found?.index)
+        let overTable = table(at: point)
+        setHoveredTable(overTable?.index)
         if let found, onHandle(point, of: found) { NSCursor.resizeLeftRight.set() }
-        else if checkboxIndex(at: point) != nil { NSCursor.pointingHand.set() }
+        else if checkboxIndex(at: point) != nil || overTable != nil { NSCursor.pointingHand.set() }
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        setHoveredTable(nil)
         if resizing == nil { setHovered(nil) }
     }
 
@@ -510,6 +523,19 @@ final class NoteNSTextView: SpellingTextView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
+        if let found = table(at: point) {
+            let menu = NSMenu()
+            for (title, action) in [("Edit Table…", #selector(editTableFromMenu(_:))),
+                                    ("Copy Table", #selector(copyTableWithValues(_:))),
+                                    ("Copy as Markdown", #selector(copyTableFromMenu(_:))),
+                                    ("Delete Table", #selector(deleteTableFromMenu(_:)))] {
+                let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                item.target = self
+                item.representedObject = found.index
+                menu.addItem(item)
+            }
+            return menu
+        }
         guard let found = picture(at: point), let storage = textStorage,
               let file = NoteImages.file(at: found.index, in: storage) else { return super.menu(for: event) }
         let current = storage.attribute(NoteImages.widthKey, at: found.index, effectiveRange: nil) as? CGFloat
@@ -566,6 +592,118 @@ final class NoteNSTextView: SpellingTextView {
     @objc func formatHighlight(_ sender: Any?) { toggleWrap("==") }
     @objc func formatStrikethrough(_ sender: Any?) { toggleWrap("~~") }
     @objc func formatCode(_ sender: Any?) { toggleWrap("`") }
+
+    // MARK: Tables
+
+    private var hoveredTable: Int?
+
+    /// Copying (⌘C, Cut, dragging text out) writes the note's own text, so tables come out as
+    /// Markdown tables and pictures as their image lines. A selection that is just a table also gets
+    /// an HTML table and tab-separated values, so it pastes as a table into other apps.
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard let storage = textStorage, selectedRange().length > 0 else { return super.writeSelection(to: pboard, types: types) }
+        let selected = storage.attributedSubstring(from: selectedRange())
+        var hasTable = false
+        selected.enumerateAttribute(NoteTables.sourceKey, in: NSRange(location: 0, length: selected.length)) { value, _, _ in
+            if value != nil { hasTable = true }
+        }
+        var hasPicture = false
+        selected.enumerateAttribute(NoteImages.fileKey, in: NSRange(location: 0, length: selected.length)) { value, _, _ in
+            if value != nil { hasPicture = true }
+        }
+        guard hasTable || hasPicture else { return super.writeSelection(to: pboard, types: types) }
+
+        let text = NoteImages.body(from: selected).trimmingCharacters(in: .newlines)
+        if let table = NoteTable(markdown: text), NoteTable.block.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length))?.range.length == (text as NSString).length {
+            table.copyToPasteboard(pboard)
+        } else {
+            pboard.clearContents()
+            pboard.setString(text, forType: .string)
+        }
+        return true
+    }
+
+    /// The table under the pointer, if any.
+    private func table(at point: NSPoint) -> (index: Int, frame: NSRect)? {
+        guard let layout = layoutManager, let container = textContainer, let storage = textStorage else { return nil }
+        let local = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layout.glyphIndex(for: local, in: container)
+        let index = layout.characterIndexForGlyph(at: glyph)
+        guard NoteTables.source(at: index, in: storage) != nil, let frame = pictureFrame(glyph: glyph),
+              frame.contains(point) else { return nil }
+        return (index, frame)
+    }
+
+    @objc private func copyTableWithValues(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int, let storage = textStorage,
+              let source = NoteTables.source(at: index, in: storage), let table = NoteTable(markdown: source) else { return }
+        table.copyToPasteboard()
+    }
+
+    private func setHoveredTable(_ index: Int?) {
+        guard index != hoveredTable, let storage = textStorage else { return }
+        for i in [hoveredTable, index].compactMap({ $0 }) where i < storage.length {
+            let cell = (storage.attribute(.attachment, at: i, effectiveRange: nil) as? NSTextAttachment)?
+                .attachmentCell as? NoteTableCell
+            cell?.hovered = i == index
+            if let frame = pictureFrame(index: i) { setNeedsDisplay(frame.insetBy(dx: -3, dy: -3)) }
+        }
+        hoveredTable = index
+    }
+
+    /// Format → Table… or /table: a new table, edited first and put in the note on Insert.
+    @objc func insertTable(_ sender: Any?) {
+        guard isEditable, let window else { return }
+        let range = selectedRange()
+        TableEditorSheet.edit(.starter, isNew: true, in: window) { [weak self] table in
+            guard let self, let table else { return }
+            self.window?.makeFirstResponder(self)
+            self.placeTable(table, at: range)
+        }
+    }
+
+    /// Puts a table on a line of its own.
+    private func placeTable(_ table: NoteTable, at range: NSRange) {
+        let s = string as NSString
+        let text = NSMutableAttributedString()
+        if range.location > 0, range.location <= s.length, s.character(at: range.location - 1) != 0x0A {
+            text.append(NSAttributedString(string: "\n"))
+        }
+        text.append(NoteTables.attachment(for: table))
+        let after = NSMaxRange(range)
+        if after >= s.length || s.character(at: after) != 0x0A { text.append(NSAttributedString(string: "\n")) }
+        replaceFormatted(range, with: text)
+        setSelectedRange(NSRange(location: range.location + text.length, length: 0))
+    }
+
+    func editTable(at index: Int) {
+        guard let storage = textStorage, let window, let source = NoteTables.source(at: index, in: storage),
+              let table = NoteTable(markdown: source) else { return }
+        TableEditorSheet.edit(table, isNew: false, in: window) { [weak self] result in
+            guard let self, let storage = self.textStorage, NoteTables.source(at: index, in: storage) != nil else { return }
+            let range = NSRange(location: index, length: 1)
+            self.replaceFormatted(range, with: result.map(NoteTables.attachment) ?? NSAttributedString(string: ""))
+            self.hoveredTable = nil
+        }
+    }
+
+    @objc private func editTableFromMenu(_ sender: NSMenuItem) {
+        if let index = sender.representedObject as? Int { editTable(at: index) }
+    }
+
+    @objc private func copyTableFromMenu(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int, let storage = textStorage,
+              let source = NoteTables.source(at: index, in: storage) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(source, forType: .string)
+    }
+
+    @objc private func deleteTableFromMenu(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int, let storage = textStorage,
+              NoteTables.source(at: index, in: storage) != nil else { return }
+        replaceFormatted(NSRange(location: index, length: 1), with: NSAttributedString(string: ""))
+        hoveredTable = nil
+    }
 
     // MARK: Links
 
@@ -786,6 +924,10 @@ final class NoteNSTextView: SpellingTextView {
         if let found = picture(at: point), onHandle(point, of: found) {
             resizing = (found.index, point.x, found.frame.width)
             setHovered(found.index)
+            return
+        }
+        if let found = table(at: point) {
+            editTable(at: found.index)
             return
         }
         if event.clickCount == 2, let url = imageURL(at: point) {
@@ -1130,6 +1272,10 @@ final class NoteEditorCoordinator: NSObject, NSTextViewDelegate {
                          symbol: "text.quote", keywords: ["quote", "blockquote"]) { $0.setLinePrefix("> ") },
             SlashCommand(id: "text", title: "Plain Text", subtitle: "Remove heading or list style",
                          symbol: "text.alignleft", keywords: ["text", "plain", "paragraph"]) { $0.setLinePrefix("") },
+            SlashCommand(id: "table", title: "Table", subtitle: "Rows and columns, with sums and formulas",
+                         symbol: "tablecells", keywords: ["table", "grid", "spreadsheet", "sum", "calc"]) {
+                (($0.textView) as? NoteNSTextView)?.insertTable(nil)
+            },
             SlashCommand(id: "link", title: "Link", subtitle: "[text](address) – or press ⌘K",
                          symbol: "link", keywords: ["link", "url", "hyperlink", "web"]) {
                 (($0.textView) as? NoteNSTextView)?.formatLink(nil)
@@ -1295,13 +1441,13 @@ enum NoteStyler {
         let base: [NSAttributedString.Key: Any] = [.font: baseFont, .foregroundColor: NSColor.textColor,
                                                    .paragraphStyle: paragraphStyle]
 
-        // Restyling resets every attribute, so note the pictures first and put them back after.
+        // Restyling resets every attribute, so note the pictures and tables first and put them back after.
         var pictures: [(NSRange, [NSAttributedString.Key: Any])] = []
-        storage.enumerateAttribute(NoteImages.fileKey, in: full) { value, range, _ in
-            guard value is String else { return }
+        storage.enumerateAttribute(.attachment, in: full) { value, range, _ in
+            guard value != nil else { return }
             for i in range.location..<NSMaxRange(range) {
                 let attrs = storage.attributes(at: i, effectiveRange: nil)
-                    .filter { [.attachment, NoteImages.fileKey, NoteImages.widthKey].contains($0.key) }
+                    .filter { [.attachment, NoteImages.fileKey, NoteImages.widthKey, NoteTables.sourceKey].contains($0.key) }
                 pictures.append((NSRange(location: i, length: 1), attrs))
             }
         }

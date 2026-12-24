@@ -449,6 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             ("Strikethrough", #selector(NoteNSTextView.formatStrikethrough(_:)), "x", [.command, .shift]),
             ("Code", #selector(NoteNSTextView.formatCode(_:)), "e", .command),
             ("Link…", #selector(NoteNSTextView.formatLink(_:)), "k", .command),
+            ("Table…", #selector(NoteNSTextView.insertTable(_:)), "", .command),
         ]
         for (title, action, key, modifiers) in formats {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)

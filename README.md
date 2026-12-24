@@ -117,6 +117,31 @@ Select some text and press **⌘K** (Format → Link…), or type `/link`, and e
 - Press ⌘K with the cursor in a link to change its address or **Remove Link** (the text stays).
 - Web addresses typed straight into a note are clickable too. Links inside code are left alone.
 
+## Tables in notes
+
+Type `/table` (or Format → Table…) to add a table. It opens in a table editor first:
+
+- Type in the cells; Return moves down a row (and adds one at the bottom). **+ Row** and **+ Column** add more.
+- To remove a row or column, click the ⊖ at the end of the row or beside the column letter, or put the cursor in a cell and click **− Row** or **− Column**. Click a column letter or row number to insert one next to it.
+- Formula cells show their result; click one to see and edit the formula.
+- **Totals** adds a row that adds up each column of numbers.
+- **Insert** puts the table in the note, on a line of its own. Click a table in the note to edit it again; right-click it for **Copy Table**, **Copy as Markdown** or **Delete Table**.
+- **Copying a table** (right-click → Copy Table, the **Copy Table** button in the table editor, or selecting it with the keyboard and pressing ⌘C) puts it on the clipboard three ways: as a table with the calculated values for spreadsheets, documents and email (Numbers, Excel, Google Sheets, Pages, Mail), as tab-separated values, and as a Markdown table with the formulas. Pasting into another note gives you the table back, formulas and all. Copying text that includes a table copies it as Markdown.
+
+**Calculations.** Start a cell with `=` to calculate, as in a spreadsheet. Columns are A, B, C…; rows count from 1 below the heading row.
+
+| Formula | Means |
+|---|---|
+| `=B1*C1` | Arithmetic with `+ - * / ^` and brackets; `10%` works too |
+| `=SUM(B1:B4)` | A range of cells |
+| `=SUM(B)` | Every row above this one in column B (handy for a totals row) |
+| `=AVERAGE(…)` `=MIN(…)` `=MAX(…)` `=COUNT(…)` | Other functions (also `PRODUCT`) |
+| `=ROUND(B1/3, 2)` `=ABS(B1)` | Rounding and absolute value |
+
+Numbers can be typed with a currency sign and thousands commas (`£1,200.50`); results show the same sign. In the note, results are drawn in the theme's colour and number columns line up on the right. Problems show as `#VALUE` (text where a number was expected), `#DIV/0`, `#REF` (no such cell), `#NAME` (unknown function), `#LOOP` (a formula that depends on itself) or `#ERR` (couldn't read the formula).
+
+Tables are saved as ordinary Markdown pipe tables, formulas included, so other apps can read them. Pasting a Markdown table into a note turns it into a table too.
+
 ## Pictures in notes
 
 Drag an image into a note: a screenshot from the Desktop, a file from Finder, or the thumbnail that appears right after you take a screenshot. You can also paste an image with ⌘V (for example a screenshot taken with ⌃⇧⌘4). The picture goes on a line of its own where you drop it, scaled to fit the note. Double-click a picture to open it in Preview; delete it like any character.

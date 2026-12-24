@@ -44,23 +44,33 @@ enum NoteImages {
             let file = ns.substring(with: match.range(at: 2))
             result.replaceCharacters(in: match.range, with: picture(file: file, width: width, imagesURL: imagesURL))
         }
+        NoteTables.replaceBlocks(in: result)
         return result
     }
 
-    /// The note body for the editor's text: pictures become image lines again.
+    /// The note body for the editor's text: pictures become image lines again, and tables pipe tables.
     static func body(from text: NSAttributedString) -> String {
         let result = NSMutableString(string: text.string)
-        var found: [(NSRange, String, CGFloat?)] = []
-        text.enumerateAttribute(fileKey, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+        var found: [(NSRange, String)] = []
+        let full = NSRange(location: 0, length: text.length)
+        text.enumerateAttribute(fileKey, in: full) { value, range, _ in
             guard let file = value as? String else { return }
             // One entry per picture, even if two sit side by side with the same file.
             for i in range.location..<NSMaxRange(range) {
                 let width = text.attribute(widthKey, at: i, effectiveRange: nil) as? CGFloat
-                found.append((NSRange(location: i, length: 1), file, width))
+                found.append((NSRange(location: i, length: 1), markdown(for: file, width: width)))
             }
         }
-        for (range, file, width) in found.reversed() {
-            result.replaceCharacters(in: range, with: markdown(for: file, width: width))
+        text.enumerateAttribute(NoteTables.sourceKey, in: full) { value, range, _ in
+            guard value is String else { return }
+            for i in range.location..<NSMaxRange(range) {
+                if let source = text.attribute(NoteTables.sourceKey, at: i, effectiveRange: nil) as? String {
+                    found.append((NSRange(location: i, length: 1), source))
+                }
+            }
+        }
+        for (range, replacement) in found.sorted(by: { $0.0.location > $1.0.location }) {
+            result.replaceCharacters(in: range, with: replacement)
         }
         return result as String
     }

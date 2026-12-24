@@ -134,6 +134,10 @@ final class NoteChat: ObservableObject {
         - "☐ " starts an open checkbox item and "☑ " a ticked one.
         - **bold**, _italic_, ==highlight==, ~~strikethrough~~ and `code` are inline formatting.
         - [text](https://example.com) is a link.
+        - Tables are Markdown pipe tables (a header row, a | --- | row, then rows). A cell starting with \
+        "=" is a formula the app calculates, spreadsheet-style: columns A, B, C…, rows numbered from 1 \
+        below the header, e.g. =B1*C1, =SUM(B1:B4), =SUM(B) for the whole column, AVERAGE, MIN, MAX, \
+        COUNT, ROUND(x, 2), ABS. Keep formulas as formulas when you edit a table.
         - A line like ![image|400](images/ABC.png) is a picture. You can't see it; keep such lines \
         exactly as they are and where they are, unless asked to remove one.
 

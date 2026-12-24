@@ -133,6 +133,7 @@ final class NoteChat: ObservableObject {
         - "# ", "## ", "### " start headings; "- " bullets; "1. " numbered items; "> " quotes.
         - "☐ " starts an open checkbox item and "☑ " a ticked one.
         - **bold**, _italic_, ==highlight==, ~~strikethrough~~ and `code` are inline formatting.
+        - [text](https://example.com) is a link.
         - A line like ![image|400](images/ABC.png) is a picture. You can't see it; keep such lines \
         exactly as they are and where they are, unless asked to remove one.
 

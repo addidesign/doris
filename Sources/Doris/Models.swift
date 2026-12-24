@@ -116,6 +116,7 @@ struct Note: Identifiable, Codable, Equatable, Filable {
     /// A line without its Markdown: list and heading markers, **bold**, ==highlight==, ~~strike~~, `code`.
     static func plain(_ line: String) -> String {
         line.replacingOccurrences(of: #"^(#{1,3}|>|-|☐|☑)\s+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\[([^\]\n]+)\]\([^)\s]+\)"#, with: "$1", options: .regularExpression)
             .replacingOccurrences(of: #"\*\*|==|~~|`"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
     }

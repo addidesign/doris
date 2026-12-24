@@ -99,6 +99,7 @@ Select some text (or put the cursor in a word) and use the **Format** menu or it
 | ⇧⌘H | Highlight | `==text==` |
 | ⇧⌘X | Strikethrough | `~~text~~` |
 | ⌘E | Code | `` `text` `` |
+| ⌘K | Link | `[text](https://…)` |
 
 The markers stay in the note (faintly), so notes remain plain Markdown.
 
@@ -107,6 +108,14 @@ The markers stay in the note (faintly), so notes remain plain Markdown.
 Misspelt words get a red underline as you type, in notes, note titles, to-dos, board cards and the Quick Note. Right-click an underlined word for suggestions, **Learn Spelling** or **Ignore Spelling**. Words you teach Doris go into the Mac's shared dictionary, so other apps know them too.
 
 **Edit → Spelling and Grammar** has the rest: the spelling panel (⌘:), **Check Document Now** (⌘;), and switches for checking while typing (on), grammar (off) and correcting automatically (follows the Mac's Keyboard setting until you change it). Doris remembers them. The language follows the Mac's settings; the spelling panel lets you pick another.
+
+## Links in notes
+
+Select some text and press **⌘K** (Format → Link…), or type `/link`, and enter a web address. Doris writes it the Markdown way, `[text](https://…)`, and shows the text underlined in the theme's colour; click it to open the page (hover to see the address). The brackets and address stay small and faint after the text, so you can click into them to edit. "example.com" gets `https://` added, and an email address becomes a `mailto:` link.
+
+- Paste a web address while text is selected to turn that text into a link.
+- Press ⌘K with the cursor in a link to change its address or **Remove Link** (the text stays).
+- Web addresses typed straight into a note are clickable too. Links inside code are left alone.
 
 ## Pictures in notes
 

@@ -205,6 +205,10 @@ struct NoteTextView: NSViewRepresentable {
         textView.textContainerInset = Self.inset
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false   // Doris finds links itself, in the Markdown
+        textView.linkTextAttributes = [.foregroundColor: Theme.nsAccent,
+                                       .underlineStyle: NSUnderlineStyle.single.rawValue,
+                                       .cursor: NSCursor.pointingHand]
         textView.startFollowingSpellingSettings()
         textView.font = NoteStyler.baseFont
         textView.imagesURL = store.imagesURL
@@ -325,6 +329,12 @@ final class NoteNSTextView: SpellingTextView {
 
     override func paste(_ sender: Any?) {
         let pasteboard = NSPasteboard.general
+        // Pasting a web address over selected text turns the text into a link.
+        if selectedRange().length > 0, let copied = pasteboard.string(forType: .string),
+           let url = Self.webAddress(copied), !(string as NSString).substring(with: selectedRange()).contains("\n") {
+            makeLink(selectedRange(), url: url)
+            return
+        }
         // Text wins over a picture, except for image files copied in Finder.
         let hasText = pasteboard.string(forType: .string) != nil
         if !NoteImages.imageFileURLs(on: pasteboard).isEmpty || (!hasText && NoteImages.hasImage(on: pasteboard)) {
@@ -556,6 +566,97 @@ final class NoteNSTextView: SpellingTextView {
     @objc func formatHighlight(_ sender: Any?) { toggleWrap("==") }
     @objc func formatStrikethrough(_ sender: Any?) { toggleWrap("~~") }
     @objc func formatCode(_ sender: Any?) { toggleWrap("`") }
+
+    // MARK: Links
+
+    /// ⌘K: turn the selection (or the word at the cursor) into a link, or change or remove the link
+    /// the cursor is in. With nothing to link, inserts "[link](…)" with "link" selected to type over.
+    @objc func formatLink(_ sender: Any?) {
+        guard isEditable else { return }
+        let s = string as NSString
+        let caret = selectedRange()
+
+        // Already in a link: change its address, or remove the link and keep the text.
+        if let existing = NoteStyler.linkPattern.matches(in: string, range: NSRange(location: 0, length: s.length))
+            .first(where: { NSLocationInRange(caret.location, $0.range) || NSEqualRanges(caret, $0.range) }) {
+            let label = s.substring(with: existing.range(at: 1))
+            let address = s.substring(with: existing.range(at: 2))
+            switch askForAddress(current: address, linkText: label, editing: true) {
+            case .address(let url):
+                replaceFormatted(existing.range, with: NSAttributedString(string: "[\(label)](\(url))"))
+            case .remove:
+                replaceFormatted(existing.range, with: NSAttributedString(string: label))
+                setSelectedRange(NSRange(location: existing.range.location, length: (label as NSString).length))
+            case .cancel:
+                break
+            }
+            return
+        }
+
+        var r = caret
+        if r.length == 0 {
+            let word = selectionRange(forProposedRange: r, granularity: .selectByWord)
+            if word.length > 0, s.substring(with: word).rangeOfCharacter(from: .alphanumerics) != nil { r = word }
+        }
+        let selected = r.length > 0 ? s.substring(with: r) : ""
+        guard !selected.contains("\n") else { NSSound.beep(); return }
+        // Suggest the copied address, or the selection itself if it's an address.
+        let suggestion = Self.webAddress(selected) ?? NSPasteboard.general.string(forType: .string).flatMap(Self.webAddress) ?? ""
+        guard case .address(let url) = askForAddress(current: suggestion, linkText: selected, editing: false) else { return }
+        if r.length > 0 {
+            makeLink(r, url: url)
+        } else {
+            replaceFormatted(r, with: NSAttributedString(string: "[link](\(url))"))
+            setSelectedRange(NSRange(location: r.location + 1, length: 4))
+        }
+    }
+
+    private func makeLink(_ range: NSRange, url: String) {
+        let label = (string as NSString).substring(with: range)
+        replaceFormatted(range, with: NSAttributedString(string: "[\(label)](\(url))"))
+        setSelectedRange(NSRange(location: range.location + (label as NSString).length + (url as NSString).length + 4,
+                                 length: 0))
+    }
+
+    private enum LinkAnswer { case address(String), remove, cancel }
+
+    private func askForAddress(current: String, linkText: String, editing: Bool) -> LinkAnswer {
+        let alert = NSAlert()
+        alert.messageText = editing ? "Edit Link" : "Add Link"
+        alert.informativeText = linkText.isEmpty ? "Web address, or an email address:"
+                                                 : "Link “\(linkText)” to this address:"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.stringValue = current
+        field.placeholderString = "https://example.com"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        if editing { alert.addButton(withTitle: "Remove Link") }
+        alert.window.initialFirstResponder = field
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            guard let url = Self.webAddress(field.stringValue) else { NSSound.beep(); return .cancel }
+            return .address(url)
+        case .alertThirdButtonReturn:
+            return .remove
+        default:
+            return .cancel
+        }
+    }
+
+    /// Tidies a typed or copied address: adds https:// to "example.com" and mailto: to an email address.
+    /// Nil if it doesn't look like an address.
+    static func webAddress(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return nil }
+        if t.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*://\S+$"#, options: .regularExpression) != nil
+            || t.lowercased().hasPrefix("mailto:") { return t }
+        if t.range(of: #"^[^@/]+@[^@/]+\.[a-zA-Z]{2,}$"#, options: .regularExpression) != nil { return "mailto:" + t }
+        if t.range(of: #"^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}(/\S*)?$"#, options: .regularExpression) != nil {
+            return "https://" + t
+        }
+        return nil
+    }
 
     private func toggleWrap(_ marker: String) {
         guard isEditable, let storage = textStorage else { return }
@@ -1029,6 +1130,10 @@ final class NoteEditorCoordinator: NSObject, NSTextViewDelegate {
                          symbol: "text.quote", keywords: ["quote", "blockquote"]) { $0.setLinePrefix("> ") },
             SlashCommand(id: "text", title: "Plain Text", subtitle: "Remove heading or list style",
                          symbol: "text.alignleft", keywords: ["text", "plain", "paragraph"]) { $0.setLinePrefix("") },
+            SlashCommand(id: "link", title: "Link", subtitle: "[text](address) – or press ⌘K",
+                         symbol: "link", keywords: ["link", "url", "hyperlink", "web"]) {
+                (($0.textView) as? NoteNSTextView)?.formatLink(nil)
+            },
             SlashCommand(id: "divider", title: "Divider", subtitle: "A line across the note",
                          symbol: "minus", keywords: ["divider", "line", "hr", "separator"]) {
                 $0.insertBlock(String(repeating: "─", count: 24) + "\n")
@@ -1098,6 +1203,11 @@ enum NoteStyler {
     private static let highlightPattern = try! NSRegularExpression(pattern: #"==(?=\S)(.+?)(?<=\S)=="#)
     private static let strikePattern = try! NSRegularExpression(pattern: #"~~(?=\S)(.+?)(?<=\S)~~"#)
     private static let codePattern = try! NSRegularExpression(pattern: #"`([^`\n]+)`"#)
+    /// [text](https://…): group 1 is the text, group 2 the address.
+    static let linkPattern = try! NSRegularExpression(pattern: #"\[([^\]\n]+)\]\(([a-zA-Z][a-zA-Z0-9+.-]*:[^\s)]+)\)"#)
+    /// A bare web address typed or pasted into the text.
+    private static let bareURLPattern = try! NSRegularExpression(
+        pattern: #"\bhttps?://[^\s<>()\[\]]+[^\s<>()\[\].,;:!?'"]"#)
 
     private static func applyInline(to storage: NSTextStorage, skipping codeLines: [NSRange]) {
         let full = NSRange(location: 0, length: storage.length)
@@ -1135,6 +1245,31 @@ enum NoteStyler {
         each(strikePattern) { inner in
             storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue,
                                    .foregroundColor: NSColor.secondaryLabelColor], range: inner)
+        }
+
+        // Links: the text is clickable; the brackets and the address stay visible but small and faint,
+        // so they can still be clicked into and edited.
+        // Code (fenced blocks and `inline`) is left as typed.
+        let code = codeLines + codePattern.matches(in: text, range: full).map(\.range)
+        var linked: [NSRange] = []
+        for match in linkPattern.matches(in: text, range: full)
+        where !code.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+            let label = match.range(at: 1), address = match.range(at: 2)
+            linked.append(match.range)
+            guard let url = URL(string: (text as NSString).substring(with: address)) else { continue }
+            storage.addAttribute(.link, value: url, range: label)
+            let markup: [NSAttributedString.Key: Any] = [.foregroundColor: dim,
+                                                         .font: NSFont.systemFont(ofSize: max(bodySize - 3, 9))]
+            storage.addAttributes(markup, range: NSRange(location: match.range.location, length: 1))
+            storage.addAttributes(markup, range: NSRange(location: NSMaxRange(label),
+                                                         length: NSMaxRange(match.range) - NSMaxRange(label)))
+        }
+        for match in bareURLPattern.matches(in: text, range: full)
+        where !code.contains(where: { NSIntersectionRange($0, match.range).length > 0 })
+            && !linked.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+            if let url = URL(string: (text as NSString).substring(with: match.range)) {
+                storage.addAttribute(.link, value: url, range: match.range)
+            }
         }
     }
 
